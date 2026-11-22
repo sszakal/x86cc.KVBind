@@ -298,6 +298,15 @@ public sealed class KVOverlay
     /// empty list), or <see cref="KVRebaseOutcome.HasUnresolvedConflicts"/> when a manual decision is needed.
     /// </summary>
     public KVRebaseOutcome BeginRebase(KVSnapshot target, IReadOnlyList<KVCommit> missingCommits)
+        => this.BeginRebase(target, missingCommits, definition: null);
+
+    /// <summary>
+    /// As <see cref="BeginRebase(KVSnapshot, IReadOnlyList{KVCommit})"/>, knowing the aggregate's definition: an
+    /// entry on a computed field (<c>Computed()</c>) is not a choice but a fixed
+    /// <see cref="KVConflictKind.Computed"/> entry, recalculated after the rebase on the bound draft
+    /// (<see cref="KVRootNode.Recompute(KVRebaseResult)"/>).
+    /// </summary>
+    public KVRebaseOutcome BeginRebase(KVSnapshot target, IReadOnlyList<KVCommit> missingCommits, KVNodeDefinition? definition)
     {
         ArgumentNullException.ThrowIfNull(target);
         ArgumentNullException.ThrowIfNull(missingCommits);
@@ -318,10 +327,12 @@ public sealed class KVOverlay
         this.RebaseTarget = target.Clone();
         this.Conflicts = result.Conflicts.ToList();
         this.IsRebasing = true;
+        if (definition is not null)
+            this.MarkComputedEntries(definition, theirs);
         return this.HasUnresolvedConflicts ? KVRebaseOutcome.HasUnresolvedConflicts : KVRebaseOutcome.CanAutomerge;
     }
 
-    public void ResolveConflict(string path, KVConflictResolution resolution, KVValue? customValue = null)
+    public void ResolveConflict(string path, KVConflictResolution resolution)
     {
         if (!this.IsRebasing)
             throw new InvalidOperationException("No rebase is in progress.");
@@ -329,14 +340,15 @@ public sealed class KVOverlay
         var conflict = this.Conflicts.FirstOrDefault(c => string.Equals(c.Path, path, StringComparison.Ordinal))
             ?? throw new InvalidOperationException($"No conflict at path '{path}'.");
 
-        conflict.Resolve(resolution, customValue);
+        conflict.Resolve(resolution);
     }
 
     /// <summary>
     /// Applies every conflict resolution to the draft, swaps the base to the frozen target and clears the
-    /// rebase state. All conflicts must be resolved first.
+    /// rebase state. All conflicts must be resolved first. No change reaction runs: bind the draft and pass the
+    /// result to <see cref="KVRootNode.Recompute(KVRebaseResult)"/> to recalculate its computed fields.
     /// </summary>
-    public void FinishRebase()
+    public KVRebaseResult FinishRebase()
     {
         if (!this.IsRebasing)
             throw new InvalidOperationException("No rebase is in progress.");
@@ -348,10 +360,13 @@ public sealed class KVOverlay
         foreach (var conflict in this.Conflicts)
             this.ApplyResolution(conflict);
 
+        // Every path the incoming commits touched has a review entry (a collection's for its membership).
+        var incoming = this.Conflicts.Select(conflict => conflict.Path).Distinct(StringComparer.Ordinal).ToArray();
         this.Snapshot = this.RebaseTarget;
         this.RebaseTarget = null;
         this.Conflicts = [];
         this.IsRebasing = false;
+        return new KVRebaseResult(incoming);
     }
 
     /// <summary>Aborts the rebase but keeps the draft changes — the overlay stays on its original (now stale) base.</summary>
@@ -380,13 +395,18 @@ public sealed class KVOverlay
         this.IsRebasing = false;
     }
 
-    /// <summary>Restores persisted rebase state when an in-progress rebase is reloaded from storage.</summary>
+    /// <summary>
+    /// Restores persisted rebase state when an in-progress rebase is reloaded from storage. A choice that no longer
+    /// exists (the former Custom value, stored by an earlier version) comes back unresolved, to be chosen again.
+    /// </summary>
     public void RestoreRebaseState(KVSnapshot target, IEnumerable<KVConflict> conflicts)
     {
         ArgumentNullException.ThrowIfNull(target);
         ArgumentNullException.ThrowIfNull(conflicts);
         this.RebaseTarget = target;
         this.Conflicts = conflicts.ToList();
+        foreach (var conflict in this.Conflicts.Where(conflict => !Enum.IsDefined(conflict.Resolution)))
+            conflict.Resolution = KVConflictResolution.Unresolved;
         this.IsRebasing = true;
     }
 
@@ -434,6 +454,31 @@ public sealed class KVOverlay
             throw new InvalidOperationException($"Path '{path}' is inherited from the parent and is read-only.");
     }
 
+    // Entries on computed fields are recalculated, not chosen. A field is found through the $type of the
+    // collection items and nested nodes on its path, as the draft or else the target holds it.
+    private void MarkComputedEntries(KVNodeDefinition definition, KVOverlay theirs)
+    {
+        string? TypeAt(string path)
+        {
+            if (this.TryGet(path, out var mine) && mine?.Value is string token)
+                return token;
+            return theirs.TryGet(path, out var upstream) && upstream?.Value is string upstreamToken ? upstreamToken : null;
+        }
+
+        foreach (var conflict in this.Conflicts)
+        {
+            if (conflict.Kind is KVConflictKind.Order or KVConflictKind.IncomingItem or KVConflictKind.Structural)
+                continue; // collections and nodes, never a field
+
+            if (!KVDefinitionPaths.IsComputedField(definition, conflict.Path, TypeAt))
+                continue;
+
+            conflict.Kind = KVConflictKind.Computed;
+            conflict.Resolution = KVConflictResolution.Theirs;
+            conflict.MergedValue = null;
+        }
+    }
+
     // Drops change entries that don't actually differ from the base: redundant upserts (equal value) and
     // tombstones for paths the base has nothing at or under. Makes a net-zero fold canonical (empty).
     private void NormalizeAgainstBase()
@@ -457,6 +502,14 @@ public sealed class KVOverlay
 
     private void ApplyResolution(KVConflict conflict)
     {
+        if (conflict.Kind is KVConflictKind.Converged or KVConflictKind.Computed)
+        {
+            // Converged: the target already holds the value both sides wrote, so the draft's copy is redundant.
+            // Computed: the target's value shows through until the bound draft recalculates it.
+            this.RemoveChangesUnder(conflict.Path);
+            return;
+        }
+
         if (conflict.IsFixed)
             return; // the merged $items is already in the draft; nothing to apply
 
@@ -510,9 +563,10 @@ public sealed class KVOverlay
                     this.SyncItemsArrayForResolution(conflict);
                 break;
 
-            case KVConflictResolution.Custom:
-                this.Changes[conflict.Path] = conflict.CustomValue
-                    ?? throw new InvalidOperationException($"Custom resolution at '{conflict.Path}' has no value.");
+            case KVConflictResolution.Both:
+                // Ours + theirs: the array with both sides' added and removed elements.
+                this.Changes[conflict.Path] = conflict.MergedValue
+                    ?? throw new InvalidOperationException($"The combined value of '{conflict.Path}' is missing.");
                 break;
 
             default:

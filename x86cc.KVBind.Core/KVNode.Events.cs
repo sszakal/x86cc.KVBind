@@ -15,6 +15,8 @@ public abstract partial class KVNode
     {
         ArgumentNullException.ThrowIfNull(domainEvent);
         this.EnsureBound();
-        KVChangeReactionRuntime.ResolveRoot(this).AddPendingEvent(domainEvent);
+        var root = KVChangeReactionRuntime.ResolveRoot(this);
+        KVChangeReactionRuntime.EnsureNotComputing(root, domainEvent);
+        root.AddPendingEvent(domainEvent);
     }
 }

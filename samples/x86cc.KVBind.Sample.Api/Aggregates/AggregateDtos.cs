@@ -73,14 +73,15 @@ public sealed record AggregateDraftResponse(
 public sealed record RebaseConflictResponse(
     string Path,
     string DisplayPath,
-    string Kind,             // Value | DeleteEdit | Structural | Incoming | IncomingItem | Order
-    string Resolution,       // Unresolved | Ours | Theirs | Custom
+    string Kind,             // Value | DeleteEdit | Structural | Incoming | IncomingItem | Order | Converged | ElementOrder | ElementMerge | Computed
+    string Resolution,       // Unresolved | Ours | Theirs | Both
     object? BaseValue,       // V1 — common ancestor
     object? MainValue,       // V2 — committed upstream
     object? OursValue,       // draft value (null when the draft deleted/never touched the path)
+    object? MergedValue,     // ElementMerge only: the array with both sides' element changes (resolution Both)
     bool IsIncoming,         // true = non-conflicting incoming change (default accept, rejectable)
     bool RequiresResolution, // true = real conflict that blocks finishing until resolved
-    bool IsFixed);           // true = conflict with a fixed outcome (Order): shown, not resolvable
+    bool IsFixed);           // true = conflict with a fixed outcome (Order, Converged, Computed): shown, not resolvable
 
 public sealed record RebaseResultResponse(
     Guid AggregateId,
@@ -91,8 +92,7 @@ public sealed record RebaseResultResponse(
 
 public sealed record ResolveRebaseConflictRequest(
     string Path,
-    string Resolution,     // Ours | Theirs | Custom
-    JsonElement? Value = null);
+    string Resolution);    // Ours | Theirs | Both (a combinable array); other values are edits after the rebase
 
 public sealed record CommitResponse(
     Guid AggregateId,

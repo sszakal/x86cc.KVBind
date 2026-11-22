@@ -5,7 +5,12 @@ sidebar_position: 1
 
 # Change reactions
 
-Change reactions let a definition react to changes, whether they come from typed setters in code or from patches. They are the place to maintain derived values such as totals and summaries.
+Change reactions let a definition react to changes, whether they come from typed setters in code or from patches. There are two kinds:
+
+- **`OnChange`**: any reaction. It may write any field, raise [domain events](/behavior/domain-events), add or remove items, reset or discard.
+- **`Computed`**: a reaction that only recalculates **computed fields** (fields declared `Computed()`), such as totals and counts. Because it only recalculates, it is safe to run again, which is what a [rebase](/workflows/drafts-and-rebase) needs.
+
+On edits both run the same way; they [differ after a rebase](#onchange-vs-computed).
 
 ```csharp
 builder.OnChange(
@@ -23,6 +28,59 @@ public void RecalculateSummary(KVChangeContext<Agreement> context)
 ```
 
 Reactions can be declared on the root, field groups, collection items and nested node subtypes, and bubble up through all of them.
+
+## Computed fields
+
+A computed field holds a value calculated from other values. Declare the field `Computed()` and the reaction that calculates it with `Computed(...)` instead of `OnChange(...)`; the path and the method look the same:
+
+```csharp
+builder.Field(x => x.Total, f => f.Computed());
+builder.Collection(x => x.LineItems, items => items.Item<LineItem>(item =>
+{
+    item.Field(x => x.Quantity);
+    item.Field(x => x.Price);
+    item.Field(x => x.LineTotal, f => f.Computed());
+    item.Computed(path => path.Field(x => x.Quantity), x => x.RecalculateLineTotal);
+    item.Computed(path => path.Field(x => x.Price), x => x.RecalculateLineTotal);
+}));
+builder.Computed(path => path.Collection(x => x.LineItems).Field(x => x.LineTotal), x => x.RecalculateTotal);
+builder.Computed(path => path.Collection(x => x.LineItems).Any(), x => x.RecalculateTotal);
+```
+
+```csharp
+public void RecalculateTotal(KVChangeContext<Agreement> context)
+    => Total = LineItems.Sum(item => item.LineTotal);
+```
+
+A computed field:
+
+- is [patch read-only](/dsl/patch-read-only): a client cannot `SET` it; it is entered by no one;
+- is not reset: a `RESET` or `DISCARD` of what holds it (or of the field itself) is allowed, and the field is recalculated afterwards instead of keeping its default or committed value;
+- is the only kind of field a computed reaction may write;
+- is never offered as a conflict in a rebase, and is recalculated after it (below);
+- is reported in the [schema](/schema) with `IsComputed` (and `IsReadOnly`).
+
+A computed reaction must only recalculate. It throws when it writes a field that is not `Computed()`, raises a domain event, adds, removes or moves an item, initializes or drops a nested node, or resets or discards anything; use `OnChange` for those. A reaction triggered by its writes runs under its own rules: an `OnChange` watching a computed field (say, to announce that a total crossed a limit) may raise events and write other fields.
+
+Watch **every value the calculation reads**. A computed reaction only runs when one of its watched paths changes, on edits and after a rebase alike, so an input it reads but does not watch leaves the value stale.
+
+## OnChange vs Computed
+
+| | `OnChange` | `Computed` |
+| --- | --- | --- |
+| Purpose | anything: side effects, events, resets, writes to other fields | recalculate computed fields from other values |
+| May write | any field | only `Computed()` fields |
+| May raise events, add, remove, move, reset, discard | yes | no (throws) |
+| On edits (code and patches) | runs | runs |
+| `Reset`, `Discard`, `Clear`, `NotifyReplaced()` | runs (`Replaced`) if it watches the replaced data | runs (`Replaced`) if it watches the replaced data, then every computed reaction runs once more |
+| During a rebase | does not run | does not run |
+| After a rebase, `root.Recompute(rebase)` | does not run | runs if the incoming commits changed a value it watches |
+| After a draft migration, `root.Recompute()` | does not run | runs |
+| Its output in the rebase review | the written fields are ordinary fields: conflicts are a choice | a `Computed` entry, recalculated, never a choice |
+
+Why `OnChange` does not run after a rebase: the incoming commits already hold what their reactions did, since they ran when the other user made those edits, and the draft holds what its own reactions did. Running them again would raise their events twice, or reset or clear something again, and the user would read it as a change the rebase made. What neither side has calculated is the **combination**: a total over one user's changed line and another user's new line. That is exactly what the computed reactions recalculate.
+
+A side effect that depends on the combination (for example, both edits together exceed a limit) is not caught by reactions after a rebase. Express it as a [validation rule](/behavior/validation), which runs when the draft is committed, or raise the event in the application when it commits.
 
 ## Change kinds
 
@@ -49,17 +107,23 @@ A newly created item or initialized nested node is reported after its defaults a
 
 ## Keeping derived values fresh
 
-`Reset()`, `Discard(path)` and `Clear()` (and their `RESET` / `DISCARD` patches) change data without a notification per value. Instead they raise `Replaced` once for every reaction that watches the affected path or anything beneath it, innermost nodes first, so a reaction that maintains a derived value — a line total, a grand total — runs again and recomputes from the current state. `ChangedPath` is the replaced path (empty when the reacting node itself was replaced).
+`Reset()`, `Discard(path)` and `Clear()` (and their `RESET` / `DISCARD` patches) change data without a notification per value. Instead they raise `Replaced` once for every reaction that watches the affected path or anything beneath it, innermost nodes first, so a reaction that maintains a derived value — a line total, a grand total — runs again and recomputes from the current state. `ChangedPath` is the replaced path (empty when the reacting node itself was replaced). When the model has computed fields, every computed reaction then runs once more: a computed field inside the replaced data may be calculated from values outside it (a summary group over the items), so it is recalculated rather than left at its default or committed value.
 
-A rebase and migrations work on overlays and snapshots, without a bound aggregate, so they cannot run reactions. After a rebase finishes, bind the draft and call `NotifyReplaced()` before persisting it:
+A rebase and migrations work on overlays and snapshots, without a bound aggregate, so no reaction runs during them. Finish a rebase on the bound draft, so its computed fields are recalculated:
 
 ```csharp
-overlay.FinishRebase();
+overlay.BeginRebase(latest, missingCommits, definition);   // computed fields are not offered as conflicts
+// ... resolve the conflicts ...
+var rebase = overlay.FinishRebase();                       // what the incoming commits changed
 var agreement = KVRootNode.Create<Agreement>(overlay, definition);
-agreement.NotifyReplaced();          // or NotifyReplaced("/LineItems") to limit it to a subtree
+var recalculated = agreement.Recompute(rebase);            // runs the affected computed reactions only
 ```
 
-Migrations should write derived values explicitly as part of the migration.
+Bind the draft **after** `FinishRebase()`: while a rebase is in progress the overlay already holds the merged item lists, but not yet the data of items upstream added, so it is no consistent view to bind. A draft bound earlier is bound again by `Recompute(rebase)`.
+
+After a draft migration (`KVMigrator.RebaseDraft`), bind the draft and call `agreement.Recompute()`: it runs every computed reaction (or those under a path, `Recompute("/LineItems")`) and no `OnChange`. Both `Recompute` overloads return the computed fields that changed, with old and new values, like a patch's [change set](/patching/operations#change-sets).
+
+`NotifyReplaced()` still runs every reaction, `OnChange` included, for code that changed the overlay directly and wants all side effects to follow. Prefer `Recompute(...)` where the changes came from other users' commits.
 
 ## Execution
 

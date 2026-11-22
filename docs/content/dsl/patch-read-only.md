@@ -22,6 +22,7 @@ Operations on an object that *contains* a read-only member follow from the rule:
 
 - `RESET` of a collection item, nested node or field group that contains a patch read-only member is rejected, because a reset rewrites every value beneath it.
 - `DISCARD` is rejected when it would revert a draft change to a patch read-only member. Objects created in the same draft can still be discarded whole.
+- A [computed field](/behavior/change-reactions#computed-fields) (`Computed()`) is patch read-only too, but it blocks neither: a `RESET` or `DISCARD` around it is allowed, and the field is recalculated afterwards instead of being reset or reverted.
 - `ADD`, `REMOVE`, `INIT` and `DROP` of an enclosing object stay available (the member gets its defaults, or goes away with the object). Mark the collection or nested node itself `PatchReadOnly()` to lock those too.
 
 ## Exposing state changes through operations

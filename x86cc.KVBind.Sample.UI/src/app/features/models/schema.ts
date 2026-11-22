@@ -24,6 +24,8 @@ export interface KVFieldSchema {
   isFlags: boolean;
   isRequired: boolean;
   isReadOnly: boolean;
+  // Recalculated from other values (Computed()), never entered; also read-only.
+  isComputed: boolean;
   isInherited: boolean;
   hasDefault: boolean;
   defaultValue: string | null;

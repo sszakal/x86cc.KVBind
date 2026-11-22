@@ -64,7 +64,7 @@ The scenario tests in `x86cc.KVBind.IntegrationTests/Underwriting` follow the sa
 | 1i | Nested nodes | `Insured` (PERSON / COMPANY, default COMPANY, required), `Vessel` | `BehaviourScenarioTests` |
 | 1j | Change reactions | totals follow Value / Added / Removed / Moved / Replaced changes, from patches and code | `BehaviourScenarioTests` |
 | 1k | Domain events | raised by operations, pending on the draft, published with the commit | `BehaviourScenarioTests`, `ApiScenarioTests` |
-| 1l | Drafts, rebase, concurrency | every conflict kind, Ours/Theirs/Custom, stale commit, concurrent saves | `ApiScenarioTests` |
+| 1l | Drafts, rebase, concurrency | every conflict kind, Ours/Theirs/Both, stale commit, concurrent saves | `ApiScenarioTests` |
 | 1m | Migrations | v1 rename + backfill, v2 replace nested type, v3 remove + backfill; on read and in batch | `ApiScenarioTests` |
 | 1n | Inheritance | `Program` terms inherited from a parent application, read-only in the child, parent updates flow through | `ApiScenarioTests` |
 

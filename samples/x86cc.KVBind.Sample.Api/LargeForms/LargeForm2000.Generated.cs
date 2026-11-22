@@ -2480,8 +2480,8 @@ public sealed class LargeForm2000DefinitionBuilder : IKVModelDefinitionBuilder
     {
         var builder = new KVBindBuilder<LargeForm2000>();
         builder.Field(x => x.Status, f => f.Default("draft").PatchReadOnly().AllowedValue("draft", "draft", "Draft").AllowedValue("submitted", "submitted", "Submitted"));
-        builder.Field(x => x.LinesTotal, f => f.DisplayName("Lines Total").PatchReadOnly());
-        builder.Field(x => x.LineCount, f => f.DisplayName("Line Count").PatchReadOnly());
+        builder.Field(x => x.LinesTotal, f => f.DisplayName("Lines Total").Computed());
+        builder.Field(x => x.LineCount, f => f.DisplayName("Line Count").Computed());
         builder.FieldGroup(x => x.S001, g =>
         {
             g.Field(x => x.F01Amount, f => f.DisplayName("Amount 1.1").Min(0m));
@@ -4747,8 +4747,8 @@ public sealed class LargeForm2000DefinitionBuilder : IKVModelDefinitionBuilder
             .Bind<LargeForm2000Organization>("ORGANIZATION", o => { o.Field(x => x.LegalName, f => f.DisplayName("Legal Name")); o.Field(x => x.TaxId, f => f.DisplayName("Tax Id").Pattern("[A-Z]{2}[0-9]{8}")); })
             .DefaultType<LargeForm2000Organization>());
         builder.Operation("SUBMIT", x => x.Submit);
-        builder.OnChange(path => path.Collection(x => x.Lines).Field(x => x.Amount), x => x.RecalculateLines);
-        builder.OnChange(path => path.Collection(x => x.Lines).Any(), x => x.RecalculateLines);
+        builder.Computed(path => path.Collection(x => x.Lines).Field(x => x.Amount), x => x.RecalculateLines);
+        builder.Computed(path => path.Collection(x => x.Lines).Any(), x => x.RecalculateLines);
         return builder.Build();
     }
 }

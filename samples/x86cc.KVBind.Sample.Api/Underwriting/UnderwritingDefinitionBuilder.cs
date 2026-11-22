@@ -56,9 +56,9 @@ public sealed class UnderwritingDefinitionBuilder : IKVModelDefinitionBuilder
             f.AllowedElementValue<string>("renewal_review", "renewal_review", "Renewal Review");
         });
         builder.Field(x => x.DeclineReason, f => f.DisplayName("Decline Reason").PatchReadOnly());
-        builder.Field(x => x.TotalInsuredValue, f => f.DisplayName("Total Insured Value").PatchReadOnly().Help("Sum of the locations' values, kept by a change reaction."));
-        builder.Field(x => x.LocationCount, f => f.DisplayName("Location Count").PatchReadOnly());
-        builder.Field(x => x.LastRecalculation, f => f.DisplayName("Last Recalculation").PatchReadOnly().Help("The KVChangeKind the totals reaction last saw."));
+        builder.Field(x => x.TotalInsuredValue, f => f.DisplayName("Total Insured Value").Computed().Help("Sum of the locations' values, kept by a computed reaction."));
+        builder.Field(x => x.LocationCount, f => f.DisplayName("Location Count").Computed());
+        builder.Field(x => x.LastRecalculation, f => f.DisplayName("Last Recalculation").Computed().Help("The KVChangeKind the totals reaction last saw."));
 
         // ── 1a: every scalar kind, with defaults that apply only when an application is born ──
         builder.FieldGroup(
@@ -194,8 +194,12 @@ public sealed class UnderwritingDefinitionBuilder : IKVModelDefinitionBuilder
             {
                 rating.Field(x => x.BaseRate, f => f.DisplayName("Base Rate (per 1,000)"));
                 rating.Field(x => x.Modifier, f => f.DisplayName("Modifier"));
-                rating.Field(x => x.Premium, f => f.DisplayName("Premium"));
+                rating.Field(x => x.Premium, f => f.DisplayName("Premium").Computed());
                 rating.Field(x => x.QuotedAt, f => f.DisplayName("Quoted At"));
+
+                // The premium follows the rate as well as the insured value (RecalculateTotals).
+                rating.Computed(path => path.Field(x => x.BaseRate), x => x.RecalculatePremium);
+                rating.Computed(path => path.Field(x => x.Modifier), x => x.RecalculatePremium);
             },
             options => options.DisplayName("Rating").PatchReadOnly().Help("Set by the QUOTE operation; the premium follows the insured value."));
 
@@ -328,9 +332,10 @@ public sealed class UnderwritingDefinitionBuilder : IKVModelDefinitionBuilder
         builder.Operation("BIND", x => x.Bind);
         builder.Operation<string>("DECLINE", x => x.Decline);
 
-        // ── 1j: reactions keep the derived totals, for value, added, removed, moved and replaced changes ──
-        builder.OnChange(path => path.Collection(x => x.Locations).Field(x => x.Value), x => x.RecalculateTotals);
-        builder.OnChange(path => path.Collection(x => x.Locations).Any(), x => x.RecalculateTotals);
+        // ── 1j: computed reactions keep the derived totals, for value, added, removed, moved and replaced
+        // changes; being computed, they are also recalculated after a rebase that brought in new locations ──
+        builder.Computed(path => path.Collection(x => x.Locations).Field(x => x.Value), x => x.RecalculateTotals);
+        builder.Computed(path => path.Collection(x => x.Locations).Any(), x => x.RecalculateTotals);
 
         // ── 1m: migrations from the legacy layout (see UnderwritingModel.LegacySnapshot) ──
         builder.Migration(1, m => m

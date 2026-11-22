@@ -101,17 +101,27 @@ internal sealed class KVChangeReactionDescriptor
 {
     private readonly Action<KVNode, string, object?, object?, KVChangeKind> invoke;
 
-    private KVChangeReactionDescriptor(KVPathPattern pattern, Action<KVNode, string, object?, object?, KVChangeKind> invoke)
+    private KVChangeReactionDescriptor(
+        KVPathPattern pattern, string name, bool isComputed, Action<KVNode, string, object?, object?, KVChangeKind> invoke)
     {
         this.Pattern = pattern;
+        this.Name = name;
+        this.IsComputed = isComputed;
         this.invoke = invoke;
     }
 
     public KVPathPattern Pattern { get; }
 
+    // The reaction method's name, for error messages.
+    public string Name { get; }
+
+    // Declared with Computed(...): it only recalculates computed fields, so it may run again (after a rebase).
+    public bool IsComputed { get; }
+
     internal static KVChangeReactionDescriptor Create<TNode>(
         KVChangePath path,
-        Expression<Func<TNode, Action<KVChangeContext<TNode>>>> action)
+        Expression<Func<TNode, Action<KVChangeContext<TNode>>>> action,
+        bool isComputed)
         where TNode : KVNode
     {
         ArgumentNullException.ThrowIfNull(path);
@@ -132,6 +142,8 @@ internal sealed class KVChangeReactionDescriptor
         var selector = action.Compile();
         return new KVChangeReactionDescriptor(
             path.Pattern,
+            method.Name,
+            isComputed,
             (node, changedPath, oldValue, newValue, kind) =>
             {
                 var typedNode = (TNode)node;

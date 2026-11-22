@@ -19,7 +19,8 @@ public static partial class KVMigrator
     /// based on <paramref name="head"/>. A draft whose base is already at the head's schema version is left
     /// alone (<see cref="KVDraftMigrationOutcome.AlreadyCurrent"/>); catching up on ordinary commits is the
     /// normal, interactive rebase. A rebase in progress is abandoned and redone. Change reactions do not run:
-    /// call <c>root.NotifyReplaced()</c> after binding the draft. Prepare phases only run on the batch path
+    /// conflicts on computed fields (<c>Computed()</c>) take the head's value and are not reported, so call
+    /// <c>root.Recompute()</c> after binding the draft to recalculate them. Prepare phases only run on the batch path
     /// (<see cref="RebaseDraftsAsync(IReadOnlyList{KVDraftMigrationSubject}, KVNodeDefinition, KVConflictResolution, CancellationToken)"/>).
     /// </summary>
     public static KVDraftMigrationResult RebaseDraft(
@@ -33,7 +34,7 @@ public static partial class KVMigrator
         ArgumentNullException.ThrowIfNull(definition);
         RequireCurrentHead(head, definition);
 
-        var run = DraftMigrationRun.Start(draft, head, definition.InheritedPrefixes, onConflict, key: null);
+        var run = DraftMigrationRun.Start(draft, head, definition, onConflict, key: null);
         RunMigrations([run], definition.MigrationsByVersion);
         return run.Finish();
     }
@@ -54,7 +55,7 @@ public static partial class KVMigrator
         ArgumentNullException.ThrowIfNull(head);
         ArgumentNullException.ThrowIfNull(migrations);
 
-        var run = DraftMigrationRun.Start(draft, head, inheritedPrefixes: [], onConflict, key: null);
+        var run = DraftMigrationRun.Start(draft, head, definition: null, onConflict, key: null);
         RunMigrations([run], Sorted(migrations));
         return run.Finish();
     }
@@ -78,7 +79,7 @@ public static partial class KVMigrator
             RequireCurrentHead(subject.Head, definition);
 
         var runs = subjects
-            .Select(subject => DraftMigrationRun.Start(subject.Draft, subject.Head, definition.InheritedPrefixes, onConflict, subject.Key))
+            .Select(subject => DraftMigrationRun.Start(subject.Draft, subject.Head, definition, onConflict, subject.Key))
             .ToList();
         return RebaseDraftsCoreAsync(runs, definition.MigrationsByVersion, cancellationToken);
     }
@@ -97,7 +98,7 @@ public static partial class KVMigrator
         ArgumentNullException.ThrowIfNull(migrations);
 
         var runs = subjects
-            .Select(subject => DraftMigrationRun.Start(subject.Draft, subject.Head, inheritedPrefixes: [], onConflict, subject.Key))
+            .Select(subject => DraftMigrationRun.Start(subject.Draft, subject.Head, definition: null, onConflict, subject.Key))
             .ToList();
         return RebaseDraftsCoreAsync(runs, Sorted(migrations), cancellationToken);
     }
@@ -204,6 +205,7 @@ public static partial class KVMigrator
         private readonly KVOverlay draft;
         private readonly KVSnapshot head;
         private readonly IReadOnlyList<string> inheritedPrefixes;
+        private readonly KVNodeDefinition? definition;
         private readonly KVConflictResolution onConflict;
         private readonly bool abandonedRebase;
         private readonly int fromVersion;
@@ -220,14 +222,15 @@ public static partial class KVMigrator
         private DraftMigrationRun(
             KVOverlay draft,
             KVSnapshot head,
-            IReadOnlyList<string> inheritedPrefixes,
+            KVNodeDefinition? definition,
             KVConflictResolution onConflict,
             object? key,
             bool abandonedRebase)
         {
             this.draft = draft;
             this.head = head;
-            this.inheritedPrefixes = inheritedPrefixes;
+            this.definition = definition;
+            this.inheritedPrefixes = definition?.InheritedPrefixes ?? [];
             this.onConflict = onConflict;
             this.Key = key;
             this.abandonedRebase = abandonedRebase;
@@ -270,7 +273,7 @@ public static partial class KVMigrator
         public static DraftMigrationRun Start(
             KVOverlay draft,
             KVSnapshot head,
-            IReadOnlyList<string> inheritedPrefixes,
+            KVNodeDefinition? definition,
             KVConflictResolution onConflict,
             object? key)
         {
@@ -292,7 +295,7 @@ public static partial class KVMigrator
                 abandoned = true;
             }
 
-            return new DraftMigrationRun(draft, head, inheritedPrefixes, onConflict, key, abandoned);
+            return new DraftMigrationRun(draft, head, definition, onConflict, key, abandoned);
         }
 
         public void Apply(KVMigration migration, KVMigrationContext context)
@@ -334,14 +337,18 @@ public static partial class KVMigrator
                 var merge = KVOverlay.Create(this.baseWork, this.draft.User);
                 merge.Changes = mine;
                 var upstream = new KVCommit { PreviousCommitId = this.baseWork.LastCommitId, Changes = theirs };
-                merge.BeginRebase(this.head, [upstream]);
+                merge.BeginRebase(this.head, [upstream], this.definition);
 
                 foreach (var conflict in merge.Conflicts.ToList())
                 {
-                    if (conflict.RequiresResolution)
+                    // Only an open choice takes onConflict: an array whose element changes combine keeps both
+                    // sides (already resolved), and like a converged edit it loses nothing, so neither is reported.
+                    // Nor is a computed field: it is recalculated (root.Recompute()) once the draft is bound.
+                    var decided = conflict.RequiresResolution && !conflict.IsResolved;
+                    if (decided)
                         merge.ResolveConflict(conflict.Path, this.onConflict);
-                    if (conflict.RequiresResolution || conflict.IsFixed)
-                        resolved.Add(conflict); // fixed ones (a lost order) are reported as they are
+                    if (decided || conflict.Kind == KVConflictKind.Order)
+                        resolved.Add(conflict); // a lost order is reported as it is
                 }
 
                 merge.FinishRebase();

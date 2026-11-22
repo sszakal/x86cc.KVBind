@@ -92,6 +92,32 @@ public class DraftMigrationTests
         conflict.MainValue!.Value.Should().Be("Alice's");
     }
 
+    // Element changes to an array that combine cleanly keep both sides, whatever onConflict says, and are not
+    // reported: nothing of the draft's edit is lost. Two identical edits are not reported either.
+    [Theory]
+    [InlineData(KVConflictResolution.Theirs)]
+    [InlineData(KVConflictResolution.Ours)]
+    public void Array_element_changes_that_combine_keep_both_sides_and_are_not_reported(KVConflictResolution onConflict)
+    {
+        var committed = ShelterV1();
+        committed.Data["Tags"] = KVValue.FromObject(new[] { "a", "b" });
+        var draft = KVOverlay.Create(committed.Clone(), "bob");
+        draft.Set("Tags", KVValue.FromObject(new[] { "b", "c" }));
+        draft.Set("Contact/Phone", "555-0123");
+        CommitAs(committed, "alice", a =>
+        {
+            a.Set("Tags", KVValue.FromObject(new[] { "a", "b", "d" }));
+            a.Set("Contact/Phone", "555-0123");
+        });
+        var head = Migrated(committed, [RenameOwner]);
+
+        var result = KVMigrator.RebaseDraft(draft, head, [RenameOwner], onConflict);
+
+        Read(draft, "Tags").Should().BeEquivalentTo(new[] { "b", "d", "c" }, options => options.WithStrictOrdering());
+        Read(draft, "Contact/Phone").Should().Be("555-0123");
+        result.ResolvedConflicts.Should().BeEmpty();
+    }
+
     [Fact]
     public void Conflicts_can_be_resolved_for_the_draft_instead()
     {
@@ -293,7 +319,7 @@ public class DraftMigrationTests
         var draft = KVOverlay.Create(committed.Clone(), "bob");
         var head = Migrated(committed, [RenameOwner]);
 
-        var act = () => KVMigrator.RebaseDraft(draft, head, [RenameOwner], KVConflictResolution.Custom);
+        var act = () => KVMigrator.RebaseDraft(draft, head, [RenameOwner], KVConflictResolution.Both);
 
         act.Should().Throw<ArgumentOutOfRangeException>();
     }

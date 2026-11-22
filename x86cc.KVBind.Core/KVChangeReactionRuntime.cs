@@ -21,6 +21,7 @@ internal static class KVChangeReactionRuntime
 
         var root = ResolveRoot(source);
         var state = root.ReactionExecutionState;
+        EnsureComputedWrite(state, source, canonicalPath, kind);
         state.Recorder?.Record(canonicalPath, oldValue, newValue, kind);
         var isTopLevel = state.EnterScope();
 
@@ -39,6 +40,7 @@ internal static class KVChangeReactionRuntime
                     {
                         foreach (var reaction in ancestor.Definition.ChangeReactions)
                         {
+                            if (state.ComputedOnly && !reaction.IsComputed) continue;
                             if (reaction.Pattern.Matches(relativePath))
                             {
                                 InvokeReaction(state, ancestor, ancestorPath, reaction, relativePath, oldValue, newValue, kind);
@@ -66,16 +68,62 @@ internal static class KVChangeReactionRuntime
 
         var root = ResolveRoot(source);
         var state = root.ReactionExecutionState;
+        if (state.CurrentComputedReaction is { } computed)
+        {
+            throw new InvalidOperationException(
+                $"Computed reaction '{computed.Name}' replaced the data at '{replacedPath}' (Reset, Discard or Clear). A computed reaction only recalculates computed fields; use OnChange for a reaction that resets or discards.");
+        }
+
         state.Recorder?.Record(replacedPath, oldValue: null, newValue: null, KVChangeKind.Replaced);
         var isTopLevel = state.EnterScope();
 
         try
         {
             NotifyReplaced(state, root, KVPath.Normalize(replacedPath));
+
+            // A computed field inside the replaced data may be calculated from values outside it (a summary
+            // group over the items), which the reactions above did not see change: recalculate them all. They
+            // only recalculate, so running one again changes nothing that was current.
+            if (root.Definition.ContainsComputed)
+            {
+                RecomputeAll(state, root);
+            }
         }
         finally
         {
             state.ExitScope(isTopLevel);
+        }
+    }
+
+    // Runs the computed reactions (Computed(...)) again, innermost nodes first, each once per node: those
+    // watching one of `changedPaths` or something beneath it, and every one on a node inside a changed path.
+    // No OnChange reaction runs, also not for the computed fields this writes. After a rebase the changed
+    // paths are what the incoming commits touched: the draft's own edits already ran their reactions.
+    internal static void Recompute(KVRootNode root, IReadOnlyList<string> changedPaths)
+    {
+        ArgumentNullException.ThrowIfNull(root);
+        ArgumentNullException.ThrowIfNull(changedPaths);
+        if (changedPaths.Count == 0) return;
+
+        var state = root.ReactionExecutionState;
+        var isTopLevel = state.EnterScope();
+        try
+        {
+            RecomputeComputedOnly(state, root, changedPaths);
+        }
+        finally
+        {
+            state.ExitScope(isTopLevel);
+        }
+    }
+
+    // Raise(...) calls this: a computed reaction may not announce anything, since it runs again after a rebase.
+    internal static void EnsureNotComputing(KVRootNode root, object domainEvent)
+    {
+        if (root.ReactionExecutionState.CurrentComputedReaction is { } computed)
+        {
+            throw new InvalidOperationException(
+                $"Computed reaction '{computed.Name}' raised '{domainEvent.GetType().Name}'. A computed reaction only recalculates computed fields and runs again after a rebase, so it cannot raise domain events; use OnChange.");
         }
     }
 
@@ -93,6 +141,118 @@ internal static class KVChangeReactionRuntime
         }
 
         throw new InvalidOperationException($"'{source.GetType().Name}' is not bound under a root aggregate.");
+    }
+
+    private static void RecomputeAll(KVReactionExecutionState state, KVRootNode root) =>
+        RecomputeComputedOnly(state, root, [string.Empty]);
+
+    private static void RecomputeComputedOnly(KVReactionExecutionState state, KVRootNode root, IReadOnlyList<string> changedPaths)
+    {
+        var wasComputedOnly = state.ComputedOnly;
+        state.ComputedOnly = true;
+        try
+        {
+            Recompute(state, root, changedPaths);
+        }
+        finally
+        {
+            state.ComputedOnly = wasComputedOnly;
+        }
+    }
+
+    // A computed reaction writes computed fields only: no other field, no structural change.
+    private static void EnsureComputedWrite(KVReactionExecutionState state, KVNode source, string canonicalPath, KVChangeKind kind)
+    {
+        if (state.CurrentComputedReaction is not { } computed) return;
+
+        if (kind != KVChangeKind.Value)
+        {
+            throw new InvalidOperationException(
+                $"Computed reaction '{computed.Name}' made a structural change ({kind}) at '{canonicalPath}'. A computed reaction only recalculates computed fields; use OnChange for a reaction that adds, removes or moves.");
+        }
+
+        var fieldKey = KVPath.RelativeTo(canonicalPath, source.GetCanonicalPath()) ?? canonicalPath;
+        if (source.Definition.FindField(fieldKey) is not { IsComputed: true })
+        {
+            throw new InvalidOperationException(
+                $"Computed reaction '{computed.Name}' wrote '{canonicalPath}', which is not a computed field. A computed reaction may only write fields declared Computed(); use OnChange for a reaction that changes other values.");
+        }
+    }
+
+    private static void Recompute(KVReactionExecutionState state, KVNode node, IReadOnlyList<string> changedPaths)
+    {
+        foreach (var child in ChildNodes(node))
+        {
+            Recompute(state, child, changedPaths);
+        }
+
+        var reactions = node.Definition.ChangeReactions;
+        if (reactions.Count == 0) return;
+
+        var nodePath = node.GetCanonicalPath();
+        foreach (var reaction in reactions)
+        {
+            if (reaction.IsComputed && TryMatchChanged(reaction, nodePath, changedPaths, out var changedPath))
+            {
+                InvokeReaction(state, node, nodePath, reaction, changedPath, oldValue: null, newValue: null, KVChangeKind.Replaced);
+            }
+        }
+    }
+
+    // Finds the first changed path the reaction watches, or that holds something the reaction watches, as a
+    // path relative to the node. It is empty when the whole node lies inside a changed path.
+    private static bool TryMatchChanged(KVChangeReactionDescriptor reaction, string nodePath, IReadOnlyList<string> changedPaths, out string changedPath)
+    {
+        foreach (var path in changedPaths)
+        {
+            var relativePath = KVPath.RelativeTo(path, nodePath);
+            if (relativePath is not null)
+            {
+                if (reaction.Pattern.MatchesAtOrUnder(relativePath))
+                {
+                    changedPath = relativePath;
+                    return true;
+                }
+            }
+            else if (KVPath.IsSameOrDescendant(nodePath, path))
+            {
+                changedPath = string.Empty;
+                return true;
+            }
+        }
+
+        changedPath = string.Empty;
+        return false;
+    }
+
+    // Field groups, then collection items, then active nested nodes.
+    private static IEnumerable<KVNode> ChildNodes(KVNode node)
+    {
+        foreach (var nodeDefinition in node.Definition.Nodes)
+        {
+            yield return nodeDefinition.GetChildNode(node);
+        }
+
+        foreach (var collectionDefinition in node.Definition.Collections)
+        {
+            var collection = collectionDefinition.GetCollection(node);
+            foreach (var itemId in collection.GetActiveItemIds())
+            {
+                if (collection.GetById(itemId) is { } item)
+                {
+                    yield return item;
+                }
+            }
+        }
+
+        foreach (var nestedDefinition in node.Definition.NestedNodes)
+        {
+            var nestedModel = node.GetNestedNodeModel(nestedDefinition.SubSegmentPath);
+            if (node.GetActiveNestedNode(nestedDefinition, nestedModel) is { } nestedNode)
+            {
+                yield return nestedNode;
+            }
+        }
     }
 
     private static void NotifyReplaced(KVReactionExecutionState state, KVNode node, string replacedPath)
@@ -202,6 +362,14 @@ internal sealed class KVReactionExecutionState
     // Set while KVRootNode.Patch runs: collects the patch's changes, including those its reactions make.
     internal KVPatchChangeRecorder? Recorder { get; set; }
 
+    // Set while computed reactions run again (after a rebase, Recompute): OnChange reactions are skipped.
+    internal bool ComputedOnly { get; set; }
+
+    // The computed reaction whose code is running now (the innermost frame), if it is one: its writes are
+    // checked. A reaction it triggers runs in its own frame, under its own rules.
+    internal KVChangeReactionDescriptor? CurrentComputedReaction =>
+        this.Stack.TryPeek(out var frame) && frame.Reaction.IsComputed ? frame.Reaction : null;
+
     internal bool EnterScope()
     {
         return this.scopeDepth++ == 0;
@@ -215,6 +383,7 @@ internal sealed class KVReactionExecutionState
             this.Stack.Clear();
             this.ActiveFrames.Clear();
             this.scopeDepth = 0;
+            this.ComputedOnly = false;
         }
     }
 }

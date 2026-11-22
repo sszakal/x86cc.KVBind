@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 
 namespace x86cc.KVBind.Core.Model;
 
@@ -10,7 +11,7 @@ public enum KVRebaseOutcome
 
     /// <summary>
     /// Every entry can be merged automatically: there are no blocking conflicts, only incoming changes
-    /// (each defaulting to accept). The rebase can be finalized as-is with <see cref="KVOverlay.FinishRebase"/>.
+    /// (each defaulting to accept) and entries with a fixed outcome (see <see cref="KVConflict.IsFixed"/>). The rebase can be finalized as-is with <see cref="KVOverlay.FinishRebase"/>.
     /// Whether to surface the incoming changes for review first is up to the caller (UI vs. automated handler).
     /// </summary>
     CanAutomerge = 1,
@@ -34,8 +35,15 @@ public enum KVConflictResolution
     /// <summary>Take the target snapshot's (main) value. For an incoming change this means "accept".</summary>
     Theirs = 2,
 
-    /// <summary>Use an explicitly supplied value (plain value conflicts only).</summary>
-    Custom = 3,
+    // The number three is left unused. It was the removed Custom choice, which supplied a value during the
+    // rebase; a rebase now only chooses between the sides, and any other value is an edit made after it.
+
+    /// <summary>
+    /// Ours + theirs: keep both sides' element changes to an array field, combined in
+    /// <see cref="KVConflict.MergedValue"/>. Only valid for <see cref="KVConflictKind.ElementMerge"/>, where it is
+    /// the default.
+    /// </summary>
+    Both = 4,
 }
 
 /// <summary>The shape of a review entry.</summary>
@@ -50,7 +58,6 @@ public enum KVConflictKind
     /// <summary>
     /// Conflict: a whole-subtree clash that cannot be merged leaf-by-leaf — resolved entirely as Ours or Theirs.
     /// Produced when both sides changed a polymorphic node's discriminator (<c>$type</c>) to different types.
-    /// Custom resolution is rejected.
     /// </summary>
     Structural = 2,
 
@@ -75,6 +82,38 @@ public enum KVConflictKind
     /// the values are the base's, the target's and the overlay's <c>$items</c> lists.
     /// </summary>
     Order = 5,
+
+    /// <summary>
+    /// Conflict with a fixed outcome: both sides changed the same leaf to the same value. Two edits met on the
+    /// same data, so it is reported, but there is nothing to choose: the merged value is the one both sides
+    /// wrote. It cannot be resolved (it is neither accepted nor rejected) and never blocks finishing. To make
+    /// it a real choice, edit the draft so the values differ and rebase again.
+    /// </summary>
+    Converged = 6,
+
+    /// <summary>
+    /// Conflict: both sides changed an array field to the same elements in a different order. The order is the
+    /// only difference, so it needs a decision: Ours or Theirs keeps that side's order.
+    /// </summary>
+    ElementOrder = 7,
+
+    /// <summary>
+    /// Conflict that can be merged automatically: both sides changed an array field by adding and removing
+    /// elements without reordering the ones they kept. It is reported as one entry for the whole array, resolved
+    /// by default as <see cref="KVConflictResolution.Both"/> with the combined elements in
+    /// <see cref="KVConflict.MergedValue"/> (the target's order, without the elements the overlay removed,
+    /// followed by the elements the overlay added, in its order). Ours or Theirs can be chosen instead.
+    /// </summary>
+    ElementMerge = 8,
+
+    /// <summary>
+    /// An entry with a fixed outcome on a computed field (<c>Computed()</c>): the target changed it (alone or
+    /// together with the draft), but its value is recalculated, not chosen. When the rebase finishes the target's
+    /// value is taken and <see cref="KVRootNode.Recompute(KVRebaseResult)"/> recalculates it against the merged data. It
+    /// cannot be resolved and never blocks finishing. Only produced when the definition is passed to
+    /// <see cref="KVOverlay.BeginRebase(KVSnapshot, IReadOnlyList{KVCommit}, KVNodeDefinition)"/>.
+    /// </summary>
+    Computed = 9,
 }
 
 /// <summary>
@@ -99,24 +138,52 @@ public sealed class KVConflict
 
     public KVConflictResolution Resolution { get; set; } = KVConflictResolution.Unresolved;
 
-    /// <summary>The explicit value chosen when <see cref="Resolution"/> is <see cref="KVConflictResolution.Custom"/>.</summary>
-    public KVValue? CustomValue { get; set; }
+    /// <summary>
+    /// The combined value of an <see cref="KVConflictKind.ElementMerge"/> entry, applied when it is resolved as
+    /// <see cref="KVConflictResolution.Both"/>; <c>null</c> for every other kind.
+    /// </summary>
+    public KVValue? MergedValue { get; set; }
 
-    /// <summary>True for real conflicts that block <see cref="KVOverlay.FinishRebase"/> until resolved.</summary>
-    public bool RequiresResolution => this.Kind is KVConflictKind.Value or KVConflictKind.DeleteEdit or KVConflictKind.Structural;
+    /// <summary>
+    /// True for real conflicts: the outcome is the user's choice, and <see cref="KVOverlay.FinishRebase"/> is blocked
+    /// while one is unresolved. An <see cref="KVConflictKind.ElementMerge"/> entry starts resolved
+    /// (<see cref="KVConflictResolution.Both"/>), so it never blocks unless the caller chooses otherwise.
+    /// </summary>
+    public bool RequiresResolution => this.Kind is KVConflictKind.Value or KVConflictKind.DeleteEdit or KVConflictKind.Structural
+        or KVConflictKind.ElementOrder or KVConflictKind.ElementMerge;
 
     /// <summary>True for non-conflicting incoming changes (default-accepted, individually rejectable).</summary>
     public bool IsIncoming => this.Kind is KVConflictKind.Incoming or KVConflictKind.IncomingItem;
 
-    /// <summary>True for conflicts with a fixed outcome (<see cref="KVConflictKind.Order"/>): reported, never resolvable.</summary>
-    public bool IsFixed => this.Kind is KVConflictKind.Order;
+    /// <summary>
+    /// True for entries with a fixed outcome (<see cref="KVConflictKind.Order"/>, <see cref="KVConflictKind.Converged"/>,
+    /// <see cref="KVConflictKind.Computed"/>): reported, never resolvable.
+    /// </summary>
+    public bool IsFixed => this.Kind is KVConflictKind.Order or KVConflictKind.Converged or KVConflictKind.Computed;
 
     public bool IsResolved => this.Resolution != KVConflictResolution.Unresolved;
 
-    public void Resolve(KVConflictResolution resolution, KVValue? customValue = null)
+    public void Resolve(KVConflictResolution resolution)
     {
         if (resolution == KVConflictResolution.Unresolved)
             throw new ArgumentException("Cannot resolve an entry back to Unresolved.", nameof(resolution));
+        if (!Enum.IsDefined(resolution))
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(resolution), resolution, "A rebase chooses Ours, Theirs or (for a combinable array) Both; edit the draft after the rebase for any other value.");
+        }
+
+        if (this.Kind == KVConflictKind.Converged)
+        {
+            throw new InvalidOperationException(
+                $"'{this.Path}' cannot be chosen: both sides made the same change, so there is nothing to choose between.");
+        }
+
+        if (this.Kind == KVConflictKind.Computed)
+        {
+            throw new InvalidOperationException(
+                $"'{this.Path}' cannot be chosen: it is a computed field, recalculated from the merged data when the rebase finishes.");
+        }
 
         if (this.IsFixed)
         {
@@ -124,31 +191,10 @@ public sealed class KVConflict
                 $"The order of '{this.Path}' cannot be chosen: when both sides changed the membership, the merged order is the target's.");
         }
 
-        if (resolution == KVConflictResolution.Custom)
+        if (resolution == KVConflictResolution.Both && this.Kind != KVConflictKind.ElementMerge)
         {
-            if (this.Kind == KVConflictKind.DeleteEdit)
-            {
-                throw new InvalidOperationException(
-                    $"Custom resolution is not valid for a delete/edit conflict at '{this.Path}'. Choose Ours (keep deletion) or Theirs (restore upstream).");
-            }
-
-            if (this.Kind == KVConflictKind.Structural)
-            {
-                throw new InvalidOperationException(
-                    $"Custom resolution is not valid for a structural conflict at '{this.Path}'. Choose Ours or Theirs for the whole node.");
-            }
-
-            if (this.IsIncoming)
-            {
-                throw new InvalidOperationException(
-                    $"Custom resolution is not valid for an incoming change at '{this.Path}'. Choose Theirs (accept) or Ours (reject).");
-            }
-
-            this.CustomValue = customValue;
-        }
-        else
-        {
-            this.CustomValue = null;
+            throw new InvalidOperationException(
+                $"Both is only valid where both sides' element changes to an array combine (ElementMerge), not for the {this.Kind} entry at '{this.Path}'.");
         }
 
         this.Resolution = resolution;

@@ -95,22 +95,158 @@ public class RebaseTests
         overlay.IsRebasing.Should().BeFalse();
     }
 
+    // ── Converged: both sides made the same change ──────────────────────────
+
     [Fact]
-    public void BeginRebase_WhenBothSidesMadeSameChange_ShownAsIncomingResync()
+    public void BeginRebase_WhenBothSidesMadeSameChange_ReportsAFixedConvergedEntry()
     {
-        // Both converged to the same value — not a conflict, but surfaced as a reviewable resync.
+        // Two edits met on the same data: reported, but there is nothing to choose and nothing blocks.
         var v1 = Snapshot(("Title", "A"));
         var overlay = KVOverlay.Create(v1.Clone(), "editor");
         overlay.Set("Title", "Same");
         var v2 = Snapshot(("Title", "Same"));
 
         Rebase(overlay, v2).Should().Be(KVRebaseOutcome.CanAutomerge);
-        overlay.Conflicts.Should().ContainSingle();
-        overlay.Conflicts[0].Kind.Should().Be(KVConflictKind.Incoming);
-        overlay.Conflicts[0].RequiresResolution.Should().BeFalse();
+        var entry = overlay.Conflicts.Should().ContainSingle().Subject;
+        entry.Path.Should().Be("Title");
+        entry.Kind.Should().Be(KVConflictKind.Converged);
+        entry.IsFixed.Should().BeTrue();
+        entry.IsIncoming.Should().BeFalse();
+        entry.RequiresResolution.Should().BeFalse();
+        (entry.BaseValue?.Value as string).Should().Be("A");
+        (entry.MainValue?.Value as string).Should().Be("Same");
+        (entry.OursValue?.Value as string).Should().Be("Same");
 
         overlay.FinishRebase();
         Effective(overlay, "Title").Should().Be("Same");
+        overlay.Changes.Should().NotContainKey("Title", "the new base already holds the value both sides wrote");
+    }
+
+    [Theory]
+    [InlineData(KVConflictResolution.Ours)]
+    [InlineData(KVConflictResolution.Theirs)]
+    [InlineData(KVConflictResolution.Both)]
+    public void ResolveConflict_OnAConvergedChange_Throws(KVConflictResolution resolution)
+    {
+        var overlay = KVOverlay.Create(Snapshot(("Title", "A")), "editor");
+        overlay.Set("Title", "Same");
+        Rebase(overlay, Snapshot(("Title", "Same")));
+
+        var act = () => overlay.ResolveConflict("Title", resolution);
+
+        act.Should().Throw<InvalidOperationException>().WithMessage("*both sides made the same change*");
+    }
+
+    [Fact]
+    public void Rebase_AfterEditingAConvergedValueToDiffer_ReportsAValueConflict()
+    {
+        // The user cannot pick a side of a converged change, but can cancel, edit the draft so the values
+        // differ, and rebase again — then it is an ordinary choice.
+        var v1 = Snapshot(("Title", "A"));
+        var overlay = KVOverlay.Create(v1.Clone(), "editor");
+        overlay.Set("Title", "Same");
+        var v2 = Snapshot(("Title", "Same"));
+        Rebase(overlay, v2);
+
+        overlay.CancelRebase();
+        overlay.Set("Title", "Mine");
+
+        Rebase(overlay, v2).Should().Be(KVRebaseOutcome.HasUnresolvedConflicts);
+        overlay.Conflicts.Should().ContainSingle().Which.Kind.Should().Be(KVConflictKind.Value);
+    }
+
+    // Scenario: both initialized an empty nested node to the same subtype with the same data.
+    [Fact]
+    public void BeginRebase_WhenBothInitializedANestedNodeToTheSameTypeAndData_ReportsEachLeafAsConverged()
+    {
+        var v1 = Snapshot(("Title", "A"));
+        var overlay = KVOverlay.Create(v1.Clone(), "editor");
+        overlay.Set("Claimant/$type", "PERSON");
+        overlay.Set("Claimant/FullName", "John");
+        var v2 = Snapshot(("Title", "A"), ("Claimant/$type", "PERSON"), ("Claimant/FullName", "John"));
+
+        Rebase(overlay, v2).Should().Be(KVRebaseOutcome.CanAutomerge);
+
+        overlay.Conflicts.Select(c => (c.Path, c.Kind)).Should().Equal(
+            ("Claimant/$type", KVConflictKind.Converged),
+            ("Claimant/FullName", KVConflictKind.Converged));
+
+        overlay.FinishRebase();
+        Effective(overlay, "Claimant/$type").Should().Be("PERSON");
+        Effective(overlay, "Claimant/FullName").Should().Be("John");
+        overlay.Changes.Should().BeEmpty();
+    }
+
+    // Scenario: same subtype on both sides, but one field differs — the type converged, the field is a choice.
+    [Fact]
+    public void BeginRebase_WhenBothInitializedTheSameTypeButAFieldDiffers_ReportsConvergedAndAValueConflict()
+    {
+        var v1 = new KVSnapshot();
+        var overlay = KVOverlay.Create(v1.Clone(), "editor");
+        overlay.Set("Claimant/$type", "PERSON");
+        overlay.Set("Claimant/FullName", "John");
+        overlay.Set("Claimant/Age", "40");
+        var v2 = Snapshot(("Claimant/$type", "PERSON"), ("Claimant/FullName", "John"), ("Claimant/Age", "41"));
+
+        Rebase(overlay, v2).Should().Be(KVRebaseOutcome.HasUnresolvedConflicts);
+
+        overlay.Conflicts.Select(c => (c.Path, c.Kind)).Should().Equal(
+            ("Claimant/$type", KVConflictKind.Converged),
+            ("Claimant/Age", KVConflictKind.Value),
+            ("Claimant/FullName", KVConflictKind.Converged));
+    }
+
+    // Scenario: both made the same nested node, and upstream also initialized a nested node inside it.
+    [Fact]
+    public void BeginRebase_WhenUpstreamAlsoInitializedANodeInsideTheConvergedOne_ReportsItAsIncoming()
+    {
+        var v1 = new KVSnapshot();
+        var overlay = KVOverlay.Create(v1.Clone(), "editor");
+        overlay.Set("Contact/$type", "PERSON");
+        overlay.Set("Contact/Name", "Ann");
+        var v2 = Snapshot(
+            ("Contact/$type", "PERSON"),
+            ("Contact/Name", "Ann"),
+            ("Contact/Detail/$type", "OFFICE"),
+            ("Contact/Detail/Street", "Main St"));
+
+        Rebase(overlay, v2).Should().Be(KVRebaseOutcome.CanAutomerge);
+
+        overlay.Conflicts.Select(c => (c.Path, c.Kind)).Should().Equal(
+            ("Contact/$type", KVConflictKind.Converged),
+            ("Contact/Detail", KVConflictKind.Incoming),
+            ("Contact/Name", KVConflictKind.Converged));
+
+        overlay.ResolveConflict("Contact/Detail", KVConflictResolution.Ours); // reject the inner node
+        overlay.FinishRebase();
+        Effective(overlay, "Contact/Name").Should().Be("Ann");
+        Effective(overlay, "Contact/Detail/$type").Should().BeNull();
+        Effective(overlay, "Contact/Detail/Street").Should().BeNull();
+    }
+
+    // Scenario: both added the same named item with the same type and data.
+    [Fact]
+    public void BeginRebase_WhenBothAddedTheSameNamedItemWithTheSameData_ReportsEachLeafAsConverged()
+    {
+        var v1 = SnapshotV(("Col/$items", Items("a")));
+        var overlay = KVOverlay.Create(v1.Clone(), "editor");
+        overlay.Set("Col/$items", Items("a", "x"));
+        overlay.Set("Col/x/$type", "PERSON");
+        overlay.Set("Col/x/Name", "item x");
+        var v2 = SnapshotV(
+            ("Col/$items", Items("a", "x")),
+            ("Col/x/$type", "PERSON"),
+            ("Col/x/Name", "item x"));
+
+        Rebase(overlay, v2).Should().Be(KVRebaseOutcome.CanAutomerge);
+
+        overlay.Conflicts.Select(c => (c.Path, c.Kind)).Should().Equal(
+            ("Col/x/$type", KVConflictKind.Converged),
+            ("Col/x/Name", KVConflictKind.Converged));
+
+        overlay.FinishRebase();
+        EffectiveItems(overlay, "Col/$items").Should().Equal("a", "x");
+        Effective(overlay, "Col/x/Name").Should().Be("item x");
     }
 
     // ── Value conflict ──────────────────────────────────────────────────────
@@ -167,19 +303,35 @@ public class RebaseTests
         overlay.Changes.Should().NotContainKey("Title");
     }
 
+    // A rebase only chooses a side: a value of one's own is an edit after it (the former Custom choice, 3).
     [Fact]
-    public void FinishRebase_Custom_UsesSuppliedValue()
+    public void ResolveConflict_WithAChoiceThatIsNotASide_Throws()
     {
-        var v1 = Snapshot(("Title", "A"));
-        var overlay = KVOverlay.Create(v1.Clone(), "editor");
+        var overlay = KVOverlay.Create(Snapshot(("Title", "A")), "editor");
         overlay.Set("Title", "Mine");
-        var v2 = Snapshot(("Title", "Theirs"));
+        Rebase(overlay, Snapshot(("Title", "Theirs")));
 
-        Rebase(overlay, v2);
-        overlay.ResolveConflict("Title", KVConflictResolution.Custom, "Merged");
-        overlay.FinishRebase();
+        var act = () => overlay.ResolveConflict("Title", (KVConflictResolution)3);
 
-        Effective(overlay, "Title").Should().Be("Merged");
+        act.Should().Throw<ArgumentOutOfRangeException>().WithMessage("*Ours, Theirs*");
+        overlay.Conflicts.Single().IsResolved.Should().BeFalse();
+    }
+
+    [Fact]
+    public void RestoreRebaseState_WithAFormerCustomChoice_BringsTheConflictBackUnresolved()
+    {
+        var overlay = KVOverlay.Create(Snapshot(("Title", "A")), "editor");
+        overlay.Set("Title", "Mine");
+        Rebase(overlay, Snapshot(("Title", "Theirs")));
+        var stored = overlay.Conflicts.Single();
+        stored.Resolution = (KVConflictResolution)3; // as an earlier version stored a Custom choice
+
+        var restored = KVOverlay.Create(overlay.Snapshot, "editor");
+        restored.Changes = overlay.Changes;
+        restored.RestoreRebaseState(overlay.RebaseTarget!, [stored]);
+
+        restored.HasUnresolvedConflicts.Should().BeTrue();
+        restored.Conflicts.Single().Resolution.Should().Be(KVConflictResolution.Unresolved);
     }
 
     [Fact]
@@ -241,20 +393,6 @@ public class RebaseTests
 
         overlay.IsRemoved("Items/a/Name").Should().BeFalse();
         Effective(overlay, "Items/a/Name").Should().Be("N2");
-    }
-
-    [Fact]
-    public void Resolve_DeleteEdit_WithCustom_Throws()
-    {
-        var v1 = Snapshot(("Items/a/Name", "N"));
-        var overlay = KVOverlay.Create(v1.Clone(), "editor");
-        overlay.Remove("Items/a");
-        var v2 = Snapshot(("Items/a/Name", "N2"));
-
-        Rebase(overlay, v2);
-        var act = () => overlay.ResolveConflict("Items/a", KVConflictResolution.Custom, "x");
-
-        act.Should().Throw<InvalidOperationException>().WithMessage("*delete/edit conflict*");
     }
 
     // ── Cancel / reset ──────────────────────────────────────────────────────
@@ -449,6 +587,130 @@ public class RebaseTests
         conflict.Kind.Should().Be(KVConflictKind.Structural);
     }
 
+    // Both sides switched a node and the node inside it, to different types: one whole-node choice at the
+    // outer node. Two overlapping choices could undo each other and lose the inner node's data.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void BeginRebase_WhenBothSwitchedTypesAtTwoLevels_RaisesOneConflictAtTheOuterNode(bool innermostListedFirst)
+    {
+        var (overlay, v2, commit) = BothSwitchedAtTwoLevels("Contact", innermostListedFirst);
+
+        overlay.BeginRebase(v2, [commit]).Should().Be(KVRebaseOutcome.HasUnresolvedConflicts);
+
+        var conflict = overlay.Conflicts.Should().ContainSingle().Subject;
+        conflict.Path.Should().Be("Contact");
+        conflict.Kind.Should().Be(KVConflictKind.Structural);
+        conflict.OursValue!.Value.Should().Be("COMPANY");
+        conflict.MainValue!.Value.Should().Be("AGENCY");
+    }
+
+    [Theory]
+    [InlineData("Contact")]
+    [InlineData("Parties/p1/Contact")]
+    [InlineData("Components/c1/Detail/Components/c2/Detail")]
+    public void FinishRebase_BothSwitchedTypesAtTwoLevels_EachSideKeepsItsWholeBranch(string node)
+    {
+        // Ours: the draft's whole branch, inner node included, nothing of upstream's.
+        var (ours, oursTarget, oursCommit) = BothSwitchedAtTwoLevels(node, innermostListedFirst: true);
+        ours.BeginRebase(oursTarget, [oursCommit]);
+        ours.Conflicts.Should().ContainSingle(c => c.Path == node && c.Kind == KVConflictKind.Structural);
+        ours.ResolveConflict(node, KVConflictResolution.Ours);
+        ours.FinishRebase();
+
+        Effective(ours, $"{node}/$type").Should().Be("COMPANY");
+        Effective(ours, $"{node}/Inner/$type").Should().Be("BRANCH");
+        Effective(ours, $"{node}/Inner/Name").Should().Be("Draft branch");
+        Effective(ours, $"{node}/Inner/Region").Should().BeNull("upstream's inner field does not bleed through");
+
+        // Theirs: upstream's whole branch, nothing of the draft's.
+        var (theirs, theirsTarget, theirsCommit) = BothSwitchedAtTwoLevels(node, innermostListedFirst: true);
+        theirs.BeginRebase(theirsTarget, [theirsCommit]);
+        theirs.ResolveConflict(node, KVConflictResolution.Theirs);
+        theirs.FinishRebase();
+
+        Effective(theirs, $"{node}/$type").Should().Be("AGENCY");
+        Effective(theirs, $"{node}/Inner/$type").Should().Be("DESK");
+        Effective(theirs, $"{node}/Inner/Name").Should().Be("Upstream desk");
+        Effective(theirs, $"{node}/Inner/Region").Should().Be("North");
+        theirs.Changes.Keys.Should().NotContain(k => k.StartsWith(node + "/", StringComparison.Ordinal));
+    }
+
+    // Upstream switched the outer node; both switched the inner one. The draft edited beneath the outer node,
+    // so the outer node is the one choice and covers the inner one.
+    [Fact]
+    public void BeginRebase_WhenUpstreamSwitchedTheOuterNode_AndBothTheInner_RaisesOneConflictAtTheOuterNode()
+    {
+        var v1 = Snapshot(("Contact/$type", "PERSON"), ("Contact/Inner/$type", "HOME"), ("Contact/Inner/Name", "Ann"));
+        var overlay = KVOverlay.Create(v1.Clone(), "editor");
+        overlay.Set("Contact/Inner/$type", "BRANCH");
+        var commit = Commit(v1, ("Contact/Inner/$type", "DESK"), ("Contact/$type", "AGENCY"));
+        var v2 = v1.Clone();
+        v2.Apply(commit);
+
+        overlay.BeginRebase(v2, [commit]);
+
+        var conflict = overlay.Conflicts.Should().ContainSingle().Subject;
+        conflict.Path.Should().Be("Contact");
+        conflict.Kind.Should().Be(KVConflictKind.Structural);
+    }
+
+    // Both kept the outer type and switched the inner one differently: only the inner node is a choice.
+    [Fact]
+    public void BeginRebase_WhenBothKeptTheOuterType_AndSwitchedTheInnerDifferently_RaisesTheConflictAtTheInnerNode()
+    {
+        var v1 = Snapshot(("Contact/$type", "PERSON"), ("Contact/Name", "Ann"), ("Contact/Inner/$type", "HOME"));
+        var overlay = KVOverlay.Create(v1.Clone(), "editor");
+        overlay.Set("Contact/Inner/$type", "BRANCH");
+        var v2 = Snapshot(("Contact/$type", "PERSON"), ("Contact/Name", "Ann"), ("Contact/Inner/$type", "DESK"));
+
+        Rebase(overlay, v2);
+
+        var conflict = overlay.Conflicts.Should().ContainSingle().Subject;
+        conflict.Path.Should().Be("Contact/Inner");
+        conflict.Kind.Should().Be(KVConflictKind.Structural);
+    }
+
+    // B vs C where the fields differ too (some, or all): still one whole-node choice, no field conflicts.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void BeginRebase_WhenBothSwitchedToDifferentTypes_WithDifferentFields_RaisesOnlyTheWholeNodeChoice(bool everyFieldDiffers)
+    {
+        var v1 = Snapshot(("Claimant/$type", "A"), ("Claimant/Name", "Ann"), ("Claimant/Phone", "1"));
+        var overlay = KVOverlay.Create(v1.Clone(), "editor");
+        overlay.Set("Claimant/$type", "B");
+        overlay.Set("Claimant/Name", "Ann (B)");
+        if (everyFieldDiffers) overlay.Set("Claimant/Phone", "2");
+        var v2 = Snapshot(("Claimant/$type", "C"), ("Claimant/Name", "Ann (C)"), ("Claimant/Phone", everyFieldDiffers ? "3" : "1"), ("Claimant/Vat", "X"));
+
+        Rebase(overlay, v2);
+
+        var conflict = overlay.Conflicts.Should().ContainSingle().Subject;
+        conflict.Path.Should().Be("Claimant");
+        conflict.Kind.Should().Be(KVConflictKind.Structural);
+    }
+
+    // Items with generated (GUID) ids that each side added: both kept, nothing to decide.
+    [Fact]
+    public void BeginRebase_WhenBothAddedItemsWithGeneratedIds_KeepsBoth()
+    {
+        var mine = Guid.NewGuid().ToString("D");
+        var upstream = Guid.NewGuid().ToString("D");
+        var v1 = SnapshotV(("Col/$items", Items("a")));
+        var overlay = KVOverlay.Create(v1.Clone(), "editor");
+        overlay.Set("Col/$items", Items("a", mine));
+        overlay.Set($"Col/{mine}/Name", "mine");
+        var v2 = SnapshotV(("Col/$items", Items("a", upstream)), ($"Col/{upstream}/Name", "upstream"));
+
+        Rebase(overlay, v2).Should().Be(KVRebaseOutcome.CanAutomerge);
+        overlay.FinishRebase();
+
+        EffectiveItems(overlay, "Col/$items").Should().Equal("a", upstream, mine);
+        Effective(overlay, $"Col/{mine}/Name").Should().Be("mine");
+        Effective(overlay, $"Col/{upstream}/Name").Should().Be("upstream");
+    }
+
     // Keeping the draft's version of a switched node must not write base values back under a part of it
     // the draft deleted: the draft's tombstone already covers them.
     [Fact]
@@ -481,20 +743,6 @@ public class RebaseTests
         overlay.IsRemoved("Contact/Orders/o1/Note").Should().BeTrue();
         Effective(overlay, "Contact/Name").Should().Be("Ann B.");
         Effective(overlay, "Contact/CompanyName").Should().BeNull();
-    }
-
-    [Fact]
-    public void Resolve_StructuralConflict_WithCustom_Throws()
-    {
-        var v1 = Snapshot();
-        var overlay = KVOverlay.Create(v1.Clone(), "editor");
-        overlay.Set("Claimant/$type", "PERSON");
-        var v2 = Snapshot(("Claimant/$type", "COMPANY"));
-
-        Rebase(overlay, v2);
-        var act = () => overlay.ResolveConflict("Claimant", KVConflictResolution.Custom, "x");
-
-        act.Should().Throw<InvalidOperationException>().WithMessage("*structural conflict*");
     }
 
     [Fact]
@@ -839,9 +1087,9 @@ public class RebaseTests
     }
 
     [Fact]
-    public void BeginRebase_BothEditedSameItemFieldToSameValue_ShownAsIncomingResync()
+    public void BeginRebase_BothEditedSameItemFieldToSameValue_ReportsAFixedConvergedEntry()
     {
-        // Both edited the same field to the same value — not a conflict, surfaced as a resync.
+        // Both edited the same field to the same value — reported, but with nothing to choose.
         var v1 = SnapshotV(("Col/$items", Items("x")), ("Col/x/Name", "old"));
         var overlay = KVOverlay.Create(v1.Clone(), "editor");
         overlay.Set("Col/x/Name", "same");
@@ -850,7 +1098,8 @@ public class RebaseTests
         Rebase(overlay, v2).Should().Be(KVRebaseOutcome.CanAutomerge);
         overlay.Conflicts.Should().ContainSingle();
         overlay.Conflicts[0].Path.Should().Be("Col/x/Name");
-        overlay.Conflicts[0].Kind.Should().Be(KVConflictKind.Incoming);
+        overlay.Conflicts[0].Kind.Should().Be(KVConflictKind.Converged);
+        overlay.Conflicts[0].IsFixed.Should().BeTrue();
         overlay.Conflicts[0].RequiresResolution.Should().BeFalse();
 
         overlay.FinishRebase();
@@ -1267,11 +1516,11 @@ public class RebaseTests
             ("Desc", KVConflictKind.Incoming, KVConflictResolution.Ours),
             ("Title", KVConflictKind.Value, KVConflictResolution.Unresolved));
 
-        restored.ResolveConflict("Title", KVConflictResolution.Custom, "Merged");
+        restored.ResolveConflict("Title", KVConflictResolution.Ours);
         restored.FinishRebase();
 
         restored.IsRebasing.Should().BeFalse();
-        Effective(restored, "Title").Should().Be("Merged");
+        Effective(restored, "Title").Should().Be("Mine");
         Effective(restored, "Desc").Should().Be("X");
         restored.Snapshot.Data.Should().ContainKey("Desc").WhoseValue.Value.Should().Be("Y"); // base swapped to target
     }
@@ -1285,7 +1534,7 @@ public class RebaseTests
 
         ((Action)(() => overlay.ResolveConflict("Title", KVConflictResolution.Ours)))
             .Should().Throw<InvalidOperationException>().WithMessage("No rebase is in progress.");
-        ((Action)overlay.FinishRebase)
+        ((Action)(() => overlay.FinishRebase()))
             .Should().Throw<InvalidOperationException>().WithMessage("No rebase is in progress.");
         ((Action)overlay.CancelRebase)
             .Should().Throw<InvalidOperationException>().WithMessage("No rebase is in progress.");
@@ -1301,18 +1550,6 @@ public class RebaseTests
         var act = () => overlay.ResolveConflict("Desc", KVConflictResolution.Ours);
 
         act.Should().Throw<InvalidOperationException>().WithMessage("No conflict at path 'Desc'.");
-    }
-
-    [Fact]
-    public void Resolve_IncomingChange_WithCustom_Throws()
-    {
-        var overlay = KVOverlay.Create(Snapshot(("Title", "A"), ("Desc", "X")), "editor");
-        overlay.Set("Desc", "Y");
-        Rebase(overlay, Snapshot(("Title", "B"), ("Desc", "X")));
-
-        var act = () => overlay.ResolveConflict("Title", KVConflictResolution.Custom, "C");
-
-        act.Should().Throw<InvalidOperationException>().WithMessage("*not valid for an incoming change*");
     }
 
     [Fact]
@@ -1404,6 +1641,24 @@ public class RebaseTests
 
     // Builds a real commit with the given changes (string value, Items(...) array, or KVValue.Tombstone),
     // used for tests that need genuine prefix tombstones rather than the per-leaf diff bridge.
+    // A node and a node inside it, both switched by the draft (COMPANY / BRANCH) and by upstream
+    // (AGENCY / DESK), each with its own inner fields.
+    private static (KVOverlay Overlay, KVSnapshot Target, KVCommit Commit) BothSwitchedAtTwoLevels(string node, bool innermostListedFirst)
+    {
+        var v1 = Snapshot(($"{node}/$type", "PERSON"), ($"{node}/Inner/$type", "HOME"), ($"{node}/Inner/Name", "Home"));
+        var overlay = KVOverlay.Create(v1.Clone(), "editor");
+        overlay.Set($"{node}/$type", "COMPANY");
+        overlay.Set($"{node}/Inner/$type", "BRANCH");
+        overlay.Set($"{node}/Inner/Name", "Draft branch");
+
+        (string, KVValue)[] inner = [($"{node}/Inner/$type", "DESK"), ($"{node}/Inner/Name", "Upstream desk"), ($"{node}/Inner/Region", "North")];
+        (string, KVValue)[] outer = [($"{node}/$type", "AGENCY")];
+        var commit = Commit(v1, innermostListedFirst ? [.. inner, .. outer] : [.. outer, .. inner]);
+        var v2 = v1.Clone();
+        v2.Apply(commit);
+        return (overlay, v2, commit);
+    }
+
     private static KVCommit Commit(KVSnapshot baseSnapshot, params (string Path, KVValue Value)[] changes)
     {
         var commit = new KVCommit

@@ -34,6 +34,30 @@ Suggested version: **0.2.0**. It contains behavior changes that callers can noti
   present, else first); an item it only edited keeps its place and gets its committed values back. The revert
   is subject to `AllowOperations` (it needs `REMOVE` or `ADD` respectively). The same applies to
   `KVOverlay.Discard(path)`. Before, discarding an added item left it in the collection, empty.
+- **A change both sides made identically is a fixed `Converged` entry in the rebase review.** When the draft
+  and upstream changed the same field to the same value (also every field of a nested node both initialized,
+  or of a named item both added, with the same data), the entry's `Kind` is the new `KVConflictKind.Converged`:
+  `IsFixed`, never blocking, and `ResolveConflict` throws, since there is nothing to choose. The draft's
+  redundant copy is dropped when the rebase finishes. Before, it was an `Incoming` entry that could be
+  rejected, which pinned the base value back (and, for a nested node's `$type`, left fields without a type).
+  Draft migrations do not report converged entries in `ResolvedConflicts`.
+- **Array fields (multi-selects) both sides changed are merged by their elements.** Before, any difference was
+  a `Value` conflict. Now:
+  - the same elements in a different order are an `ElementOrder` conflict: the user keeps one side's order;
+  - additions and removals that do not reorder the kept elements are one `ElementMerge` entry for the whole
+    array, resolved by default with the new `KVConflictResolution.Both` (ours + theirs, the combined array in
+    the new `KVConflict.MergedValue`), so it no longer blocks finishing; Ours or Theirs can still be
+    chosen. Draft migrations keep the combined value whatever `onConflict` says and do not report it;
+  - anything else (a reorder together with other changes, repeated elements) stays a `Value` conflict.
+  `RequiresResolution` is true for both new kinds; `HasUnresolvedConflicts` stays false for a defaulted
+  `ElementMerge`. Code that resolves every `RequiresResolution` entry overrides that default.
+
+- **The `Custom` rebase resolution is removed.** A rebase only chooses between the sides (`Ours`, `Theirs`, and
+  `Both` for a combinable array); a value neither side has is an ordinary edit once the rebase finished (or
+  cancel, edit and rebase again). `KVConflictResolution.Custom`, `KVConflict.CustomValue` and the value argument
+  of `ResolveConflict`/`Resolve` are gone, and an undefined resolution is rejected. A stored in-progress rebase
+  holding a Custom choice comes back from `RestoreRebaseState` with that conflict unresolved. Before, the value
+  was stored as given, not converted to the field's type, so a custom value from JSON could be read back wrong.
 
 ### Fixed
 
@@ -44,6 +68,10 @@ Suggested version: **0.2.0**. It contains behavior changes that callers can noti
   its keys in. Before, overlapping conflicts could be raised, one per level.
 - Rebase: resolving a structural conflict as Ours no longer writes base values back beneath an item the draft
   deleted.
+- Rebase: when both sides switched the type of a nested node and of a node inside it (or upstream switched the
+  outer one and both the inner one), one structural conflict is raised at the outer node, covering the inner one.
+  Before, two overlapping conflicts were raised, and choosing Theirs on one and Ours on the other lost the inner
+  node's data.
 - Values stored with enums as names (e.g. Marten with `EnumStorage.AsString`) are read back; before, reading
   such a value threw.
 - A JSON `null` in a `SET` clears the field.
@@ -65,6 +93,23 @@ Measured on the sample's generated forms; see `samples/PERFORMANCE.md`.
 
 ### Added
 
+- **Computed fields** (`Computed()` on a field) and **computed reactions** (`builder.Computed(path, x => x.Method)`), a
+  special case of `OnChange` for values calculated from other values (totals, counts). The two differ in a rebase:
+  - a computed reaction may only write `Computed()` fields; writing another field, raising a domain event, a
+    structural change, or a reset or discard inside it throws. A reaction triggered by its writes runs under its
+    own rules, so an `OnChange` may still watch a computed field;
+  - a computed field is patch read-only, but never blocks a `RESET` or `DISCARD` around it (or of itself): after any
+    `Replaced` notification every computed reaction runs once more, so it is recalculated, not reset or reverted;
+  - `overlay.BeginRebase(target, commits, definition)` (new overload) reports entries on computed fields as the new
+    fixed `KVConflictKind.Computed`: upstream's value is taken, nothing is chosen, nothing blocks;
+  - `KVOverlay.FinishRebase()` now returns a `KVRebaseResult` (`IncomingPaths`: what the incoming commits
+    changed; it returned nothing before). `root.Recompute(rebase)` (new), on the draft bound after the rebase,
+    runs only the computed reactions that watch one of those paths, never an `OnChange` reaction: the incoming
+    commits already hold what their reactions did, and the draft holds what its own did. It returns the
+    recalculated fields (old and new value) as a `KVPatchResult`;
+  - `root.Recompute(path = "")` (new) runs the computed reactions only; use it after a draft migration, which with
+    the definition no longer reports conflicts on computed fields in `ResolvedConflicts`;
+  - the schema reports `IsComputed` on fields.
 - **`x86cc.KVBind.Schema`** (new package): a serializer-neutral description of a model built from its real
   definition with `KVSchemaMapper.Map(...)`: structure, labels, value kinds, defaults, constraints, allowed
   values, read-only / inherited / resettable flags, collection rules, seeds, operations and scalar annotations.
@@ -89,6 +134,10 @@ aggregate validation that skips unset values; migrations; inheritance from a par
 
 - One generic sample API and UI for every model, with `Server-Timing` stage timings; models for claims,
   underwriting (every feature), generated large forms (100–2,000 fields) and a recursive deep form.
+- The sample models declare their totals as computed fields with computed reactions (the underwriting premium also
+  follows the rate), and the sample API rebases with the definition, recalculates with `Recompute(rebase)` after finishing, and calls
+  `Recompute()` after a draft migration. Its own list of derived paths (`DerivedPaths`) is gone, and finishing a
+  rebase no longer runs every reaction (`NotifyReplaced()`). The UI shows computed entries as recalculated.
 - The sample stores drafts as their changes plus a base commit id (no embedded base snapshot), pages the
   history endpoint, answers only request errors with 400, and reads only the change sets a rebase needs.
 - Benchmarks and tools: BenchmarkDotNet stages for large and deep forms and rebase over long histories;

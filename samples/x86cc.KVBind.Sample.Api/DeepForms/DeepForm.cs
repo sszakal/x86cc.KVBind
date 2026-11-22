@@ -201,7 +201,7 @@ public sealed class DeepFormDefinitionBuilder : IKVModelDefinitionBuilder
         // The recursion closes over the nested slot: the ASSEMBLY definition is referenced (SelfReference)
         // by the components it holds, before it is finished.
         var assembly = new KVBindBuilder<DeepAssembly>();
-        assembly.Field(x => x.Subtotal, f => f.DisplayName("Subtotal").PatchReadOnly());
+        assembly.Field(x => x.Subtotal, f => f.DisplayName("Subtotal").Computed());
         assembly.Field(x => x.AssemblyCode, f => f.DisplayName("Assembly Code").Pattern("ASM-[0-9]{4}"));
         assembly.Field(x => x.Revision, f => f.DisplayName("Revision").MaxLength(10));
         assembly.Field(x => x.Weight, f => f.DisplayName("Weight (kg)").Min(0m));
@@ -213,8 +213,8 @@ public sealed class DeepFormDefinitionBuilder : IKVModelDefinitionBuilder
         builder.Field(x => x.Title, f => f.DisplayName("Title").Required().MaxLength(120));
         builder.Field(x => x.Status, f => f.DisplayName("Status").Default("draft").PatchReadOnly()
             .AllowedValue("draft", "draft", "Draft").AllowedValue("submitted", "submitted", "Submitted"));
-        builder.Field(x => x.TotalCost, f => f.DisplayName("Total Cost").PatchReadOnly());
-        builder.Field(x => x.ComponentCount, f => f.DisplayName("Top-level Components").PatchReadOnly());
+        builder.Field(x => x.TotalCost, f => f.DisplayName("Total Cost").Computed());
+        builder.Field(x => x.ComponentCount, f => f.DisplayName("Top-level Components").Computed());
         builder.Collection(x => x.Components, components => Components(components, assembly.SelfReference));
         RollUp(builder, x => x.Components, x => x.Recalculate);
         builder.Operation("SUBMIT", x => x.Submit);
@@ -263,12 +263,12 @@ public sealed class DeepFormDefinitionBuilder : IKVModelDefinitionBuilder
                 .Bind<DeepAssembly>("ASSEMBLY", assembly)
                 .Bind<DeepPurchased>("PURCHASED", purchased =>
                 {
-                    purchased.Field(x => x.Subtotal, f => f.DisplayName("Subtotal").PatchReadOnly());
+                    purchased.Field(x => x.Subtotal, f => f.DisplayName("Subtotal").Computed());
                     purchased.Field(x => x.Supplier, f => f.DisplayName("Supplier").MaxLength(80));
                     purchased.Field(x => x.PartNumber, f => f.DisplayName("Part Number").Pattern("[A-Z]{2}[0-9]{6}"));
                     purchased.Field(x => x.LeadTimeDays, f => f.DisplayName("Lead Time (days)").Range(0, 365));
                     purchased.Field(x => x.Price, f => f.DisplayName("Price").Min(0m));
-                    purchased.OnChange(path => path.Field(x => x.Price), x => x.Recalculate);
+                    purchased.Computed(path => path.Field(x => x.Price), x => x.Recalculate);
                 }));
         });
         components.MaxCount(100);
@@ -282,10 +282,10 @@ public sealed class DeepFormDefinitionBuilder : IKVModelDefinitionBuilder
         System.Linq.Expressions.Expression<Func<TNode, Action<KVChangeContext<TNode>>>> recalculate)
         where TNode : KVNode
     {
-        node.OnChange(path => path.Collection(components).Field(x => x.Quantity), recalculate);
-        node.OnChange(path => path.Collection(components).Field(x => x.UnitCost), recalculate);
-        node.OnChange(path => path.Collection(components).Any(), recalculate);
-        node.OnChange(path => path.Collection(components).NestedNode(x => x.Detail).Any(), recalculate);
-        node.OnChange(path => path.Collection(components).NestedNode(x => x.Detail).Field(x => x.Subtotal), recalculate);
+        node.Computed(path => path.Collection(components).Field(x => x.Quantity), recalculate);
+        node.Computed(path => path.Collection(components).Field(x => x.UnitCost), recalculate);
+        node.Computed(path => path.Collection(components).Any(), recalculate);
+        node.Computed(path => path.Collection(components).NestedNode(x => x.Detail).Any(), recalculate);
+        node.Computed(path => path.Collection(components).NestedNode(x => x.Detail).Field(x => x.Subtotal), recalculate);
     }
 }

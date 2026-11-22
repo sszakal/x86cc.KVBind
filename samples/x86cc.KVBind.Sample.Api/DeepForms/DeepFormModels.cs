@@ -62,7 +62,6 @@ public static class DeepFormModels
                     ["Components"] = DeepForm.CountAll(root.Components),
                     ["Depth"] = DeepForm.DepthOf(root.Components),
                 };
-            },
-            derivedPaths: ["TotalCost", "ComponentCount", "**/Subtotal"]),
+            }),
     ];
 }

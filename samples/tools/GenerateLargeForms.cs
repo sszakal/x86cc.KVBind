@@ -129,8 +129,8 @@ static string Generate(int size)
     code.AppendLine("    {");
     code.AppendLine($"        var builder = new KVBindBuilder<{root}>();");
     code.AppendLine("        builder.Field(x => x.Status, f => f.Default(\"draft\").PatchReadOnly().AllowedValue(\"draft\", \"draft\", \"Draft\").AllowedValue(\"submitted\", \"submitted\", \"Submitted\"));");
-    code.AppendLine("        builder.Field(x => x.LinesTotal, f => f.DisplayName(\"Lines Total\").PatchReadOnly());");
-    code.AppendLine("        builder.Field(x => x.LineCount, f => f.DisplayName(\"Line Count\").PatchReadOnly());");
+    code.AppendLine("        builder.Field(x => x.LinesTotal, f => f.DisplayName(\"Lines Total\").Computed());");
+    code.AppendLine("        builder.Field(x => x.LineCount, f => f.DisplayName(\"Line Count\").Computed());");
     for (var s = 1; s <= sections; s++)
     {
         var resettable = s % 4 == 0 ? ".Resettable()" : string.Empty;
@@ -170,8 +170,8 @@ static string Generate(int size)
     code.AppendLine($"            .Bind<{root}Organization>(\"ORGANIZATION\", o => {{ o.Field(x => x.LegalName, f => f.DisplayName(\"Legal Name\")); o.Field(x => x.TaxId, f => f.DisplayName(\"Tax Id\").Pattern(\"[A-Z]{{2}}[0-9]{{8}}\")); }})");
     code.AppendLine($"            .DefaultType<{root}Organization>());");
     code.AppendLine("        builder.Operation(\"SUBMIT\", x => x.Submit);");
-    code.AppendLine("        builder.OnChange(path => path.Collection(x => x.Lines).Field(x => x.Amount), x => x.RecalculateLines);");
-    code.AppendLine("        builder.OnChange(path => path.Collection(x => x.Lines).Any(), x => x.RecalculateLines);");
+    code.AppendLine("        builder.Computed(path => path.Collection(x => x.Lines).Field(x => x.Amount), x => x.RecalculateLines);");
+    code.AppendLine("        builder.Computed(path => path.Collection(x => x.Lines).Any(), x => x.RecalculateLines);");
     code.AppendLine("        return builder.Build();");
     code.AppendLine("    }");
     code.AppendLine("}");

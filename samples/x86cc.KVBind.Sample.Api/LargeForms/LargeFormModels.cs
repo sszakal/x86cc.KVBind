@@ -49,6 +49,5 @@ public static class LargeFormModels
         summaryFields: ["S001/F09Text", "Status", "LineCount", "LinesTotal"],
         description: $"Generated: {size / 25} sections × 25 fields of ten kinds, plus up to 1,000 line items, a nested party, a reaction and an operation. For the performance demo.",
         profileName: root => isSubmitted(root) ? "submit" : "default",
-        computed: root => new Dictionary<string, object?>(StringComparer.Ordinal) { ["Fields"] = size, ["Lines"] = lines(root).Count },
-        derivedPaths: ["LinesTotal", "LineCount"]);
+        computed: root => new Dictionary<string, object?>(StringComparer.Ordinal) { ["Fields"] = size, ["Lines"] = lines(root).Count });
 }

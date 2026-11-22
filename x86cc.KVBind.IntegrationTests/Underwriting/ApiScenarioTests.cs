@@ -143,7 +143,7 @@ public sealed class ApiScenarioTests(SampleApiFixture fixture)
     }
 
     [Fact]
-    public async Task ValueConflict_IsResolvedWithTheirs_Ours_OrCustom()
+    public async Task ValueConflict_IsResolvedWithTheirsOrOurs_AndAnotherValueIsAnEditAfterTheRebase()
     {
         var id = await this.CreateAsync();
         var alice = await this.OpenAsync(id, "alice");
@@ -160,10 +160,15 @@ public sealed class ApiScenarioTests(SampleApiFixture fixture)
         var finishEarly = () => fixture.Service().FinishRebaseAsync(this.Underwriting, id, bob, default);
         await finishEarly.Should().ThrowAsync<Sample.Api.ApiRequestException>();
 
+        // No value of one's own during a rebase: only a side.
+        var custom = () => this.ResolveAsync(id, bob, "Premises/Floors", "Custom");
+        await custom.Should().ThrowAsync<Sample.Api.ApiRequestException>().WithMessage("*Use Ours, Theirs or Both*");
+
         await this.ResolveAsync(id, bob, "Basics/ApplicantName", "Theirs");
         await this.ResolveAsync(id, bob, "Contact/Email", "Ours");
-        await this.ResolveAsync(id, bob, "Premises/Floors", "Custom", JsonDocument.Parse("7").RootElement);
+        await this.ResolveAsync(id, bob, "Premises/Floors", "Ours");
         await fixture.Service().FinishRebaseAsync(this.Underwriting, id, bob, default);
+        await this.PatchAsync(id, bob, Set("/Premises/Floors", 7)); // a value neither side had: an ordinary edit
         await this.CommitAsync(id, bob, "bob");
 
         var data = (await fixture.Service().GetSnapshotAsync(this.Underwriting, id, default))!.Data;
@@ -223,11 +228,53 @@ public sealed class ApiScenarioTests(SampleApiFixture fixture)
         await this.PatchAsync(id, bob, Add("/Locations", "b", "VEHICLE"), Set("/Locations/b/Name", "B"), Set("/Locations/b/Value", 50));
         await this.CommitAsync(id, alice, "alice");
 
-        await fixture.Service().BeginRebaseAsync(this.Underwriting, id, bob, default);
+        var rebase = await fixture.Service().BeginRebaseAsync(this.Underwriting, id, bob, default);
+
+        // Both changed the computed totals: they are recalculated, not offered as conflicts.
+        rebase!.Outcome.Should().Be("CanAutomerge");
+        var total = rebase.Conflicts.Should().ContainSingle(c => c.Path == "TotalInsuredValue").Subject;
+        total.Kind.Should().Be("Computed");
+        total.IsFixed.Should().BeTrue();
+        total.RequiresResolution.Should().BeFalse();
+
         var finished = await fixture.Service().FinishRebaseAsync(this.Underwriting, id, bob, default);
 
         finished!.Data["TotalInsuredValue"]!.GetValue<decimal>().Should().Be(350m, "Alice's 300 plus Bob's 50, recomputed after the merge");
+        finished.Data["LocationCount"]!.GetValue<int>().Should().Be(2);
         finished.Data["LastRecalculation"]!.GetValue<string>().Should().Be("Replaced");
+        finished.PendingEvents.Should().BeEmpty("only computed reactions run after a rebase");
+    }
+
+    // Multi-selects: element changes on both sides that do not overlap are one entry, kept as ours + theirs by
+    // default; the same values in a different order are an order mismatch the user settles by picking a side.
+    [Fact]
+    public async Task MultiSelects_MergeElementChangesByDefault_AndAnOrderMismatchIsAChoice()
+    {
+        var id = await this.CreateAsync(patches: [Set("/Tags", new[] { "priority", "referral" })]);
+        var alice = await this.OpenAsync(id, "alice");
+        var bob = await this.OpenAsync(id, "bob");
+        await this.PatchAsync(id, alice, Set("/Tags", new[] { "referral", "large_risk" }), Set("/Classification/Exclusions", new[] { "war", "nuclear" }));
+        await this.PatchAsync(id, bob, Set("/Tags", new[] { "priority", "referral", "renewal_review" }), Set("/Classification/Exclusions", new[] { "nuclear", "war" }));
+        await this.CommitAsync(id, alice, "alice");
+
+        var rebase = await fixture.Service().BeginRebaseAsync(this.Underwriting, id, bob, default);
+
+        rebase!.Outcome.Should().Be("HasUnresolvedConflicts", "the order mismatch needs a decision");
+        var merge = rebase.Conflicts.Should().ContainSingle(c => c.Path == "Tags").Subject;
+        merge.Kind.Should().Be("ElementMerge");
+        merge.Resolution.Should().Be("Both");
+        ((IEnumerable<string>)merge.MergedValue!).Should().Equal("referral", "large_risk", "renewal_review");
+        var order = rebase.Conflicts.Should().ContainSingle(c => c.Path == "Classification/Exclusions").Subject;
+        order.Kind.Should().Be("ElementOrder");
+        order.Resolution.Should().Be("Unresolved");
+
+        await this.ResolveAsync(id, bob, "Classification/Exclusions", "Ours");
+        await fixture.Service().FinishRebaseAsync(this.Underwriting, id, bob, default);
+        await this.CommitAsync(id, bob, "bob");
+
+        var data = (await fixture.Service().GetSnapshotAsync(this.Underwriting, id, default))!.Data;
+        data["Tags"]!.AsArray().Select(tag => tag!.GetValue<string>()).Should().Equal("referral", "large_risk", "renewal_review");
+        data["Classification"]!["Exclusions"]!.AsArray().Select(e => e!.GetValue<string>()).Should().Equal("nuclear", "war");
     }
 
     [Fact]
@@ -446,6 +493,6 @@ public sealed class ApiScenarioTests(SampleApiFixture fixture)
         return result.Commit!;
     }
 
-    private Task ResolveAsync(Guid id, Guid draft, string path, string resolution, JsonElement? value = null) =>
-        fixture.Service().ResolveRebaseConflictAsync(this.Underwriting, id, draft, new ResolveRebaseConflictRequest(path, resolution, value), default);
+    private Task ResolveAsync(Guid id, Guid draft, string path, string resolution) =>
+        fixture.Service().ResolveRebaseConflictAsync(this.Underwriting, id, draft, new ResolveRebaseConflictRequest(path, resolution), default);
 }

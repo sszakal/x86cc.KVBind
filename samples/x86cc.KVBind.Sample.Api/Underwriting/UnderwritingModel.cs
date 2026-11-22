@@ -22,14 +22,7 @@ public static class UnderwritingModel
             ["Premium"] = application.Rating.Premium,
         },
         supportsChildren: true,
-        legacySnapshot: LegacySnapshot,
-        derivedPaths:
-        [
-            nameof(UnderwritingApplication.TotalInsuredValue),
-            nameof(UnderwritingApplication.LocationCount),
-            nameof(UnderwritingApplication.LastRecalculation),
-            "Rating/Premium",
-        ]);
+        legacySnapshot: LegacySnapshot);
 
     /// <summary>
     /// An application as an old release stored it (schema version 0): the applicant under its former key

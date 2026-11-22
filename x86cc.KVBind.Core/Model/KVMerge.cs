@@ -17,8 +17,10 @@ namespace x86cc.KVBind.Core.Model;
 ///
 /// The review list has two classes of entry:
 /// <list type="bullet">
-///   <item><b>Conflicts</b> (Value / DeleteEdit / Structural): both sides changed the same thing. No default — the user must choose.</item>
+///   <item><b>Conflicts</b> (Value / DeleteEdit / Structural / ElementOrder): both sides changed the same thing. No default — the user must choose.
+///   ElementMerge (array elements added and removed on both sides) is a conflict too, but defaults to keeping both.</item>
 ///   <item><b>Incoming</b> (Incoming / IncomingItem): upstream changed something the draft did not touch. Defaults to accept; rejectable.</item>
+///   <item><b>Fixed</b> (Order / Converged): reported with an outcome that cannot be chosen, e.g. both sides wrote the same value.</item>
 /// </list>
 /// </remarks>
 public static class KVMerge
@@ -109,8 +111,7 @@ public static class KVMerge
 
         public KVMergeResult Run()
         {
-            this.DetectTypeConflicts();
-            this.DetectIncomingTypeChanges();
+            this.DetectTypeChanges();
             this.MergeCollectionMemberships();
             this.DetectTombstoneConflicts();
             this.DetectValueConflicts();
@@ -219,36 +220,12 @@ public static class KVMerge
                 this.consumed.Add(p);
         }
 
-        // ── Pass 0 — $type conflicts (both sides chose a different type) ─────────────
-        private void DetectTypeConflicts()
-        {
-            foreach (var key in this.mainChanged.Where(k => IsReservedLeaf(k, TypeSegment)))
-            {
-                var nodePath = ParentPath(key);
-                if (string.IsNullOrEmpty(nodePath)) continue;
-                if (!this.changes.TryGetValue(key, out var oursType) || oursType == KVValue.Tombstone) continue;
-
-                this.TheirsGet(key, out var mainType);
-                if (ValueEquals(oursType, mainType)) continue;
-
-                this.baseSnapshot.Data.TryGetValue(key, out var baseType);
-                this.conflicts.Add(new KVConflict
-                {
-                    Path = nodePath, Kind = KVConflictKind.Structural,
-                    BaseValue = baseType, MainValue = mainType, OursValue = oursType,
-                });
-                this.structuralNodes.Add(nodePath);
-            }
-
-            foreach (var p in this.mainChanged.Where(this.CoveredByStructuralNode).ToList())
-                this.consumed.Add(p);
-        }
-
-        // ── Pass 0b — incoming $type change (target changed a node the draft left untouched) ──
+        // ── Pass 0 — $type changes upstream made: conflicts and incoming node switches ──
         // Outermost nodes first (then by path, so the result never depends on the order the upstream commits
-        // list their keys in): a switched node consumes everything beneath it, so a nested node that upstream
-        // switched too is covered by the outer entry instead of raising an overlapping one.
-        private void DetectIncomingTypeChanges()
+        // list their keys in). A switched node is decided as a whole and consumes everything beneath it, so a
+        // nested node switched too (by upstream, or by both sides) is covered by the outer entry instead of
+        // raising an overlapping one, whose resolution could undo part of the outer one.
+        private void DetectTypeChanges()
         {
             var typeKeys = this.mainChanged
                 .Where(k => IsReservedLeaf(k, TypeSegment))
@@ -265,21 +242,24 @@ public static class KVMerge
                 this.baseSnapshot.Data.TryGetValue(key, out var baseType);
                 var upstreamKeepsNode = this.TheirsGet(key, out var mainType);
 
+                // Both sides switched the node, to different types: one whole-node choice.
+                if (this.changes.TryGetValue(key, out var oursType) && oursType != KVValue.Tombstone)
+                {
+                    if (ValueEquals(oursType, mainType)) continue; // same type: merged leaf by leaf
+
+                    this.AddStructural(nodePath, baseType, mainType, oursType);
+                    continue;
+                }
+
                 if (this.OverlayTouchedUnder(nodePath))
                 {
-                    // The draft set the same $type upstream chose, upstream dropped the node, or the draft
-                    // deleted it: leaf-level and delete/edit handling own those cases.
+                    // Upstream dropped the node, or the draft deleted it: delete/edit handling owns those cases.
                     if (this.changes.ContainsKey(key) || !upstreamKeepsNode || this.DraftDeletedAtOrAbove(nodePath)) continue;
 
-                    // Upstream switched the type of a node whose fields the draft edited. Merging leaf by
-                    // leaf would mix the two types' fields, so the whole node is one structural conflict.
-                    this.conflicts.Add(new KVConflict
-                    {
-                        Path = nodePath, Kind = KVConflictKind.Structural,
-                        BaseValue = baseType, MainValue = mainType, OursValue = baseType,
-                    });
-                    this.structuralNodes.Add(nodePath);
-                    this.ConsumeMainChangedUnder(nodePath);
+                    // Upstream switched the type of a node the draft edited beneath (its fields, or a nested
+                    // node's type). Merging leaf by leaf would mix the two types' fields, so the whole node is
+                    // one structural conflict.
+                    this.AddStructural(nodePath, baseType, mainType, baseType);
                     continue;
                 }
 
@@ -290,6 +270,17 @@ public static class KVMerge
                 });
                 this.ConsumeMainChangedUnder(nodePath);
             }
+        }
+
+        private void AddStructural(string nodePath, KVValue? baseType, KVValue? mainType, KVValue? oursType)
+        {
+            this.conflicts.Add(new KVConflict
+            {
+                Path = nodePath, Kind = KVConflictKind.Structural,
+                BaseValue = baseType, MainValue = mainType, OursValue = oursType,
+            });
+            this.structuralNodes.Add(nodePath);
+            this.ConsumeMainChangedUnder(nodePath);
         }
 
         // ── Pass 1 — collection membership ($items) ──────────────────────────────────
@@ -471,14 +462,37 @@ public static class KVMerge
                 this.TheirsGet(path, out var mainValue);
                 this.baseSnapshot.Data.TryGetValue(path, out var baseValue);
 
-                // Both sides converging to the same value is not a conflict, but is surfaced as an incoming
-                // "resync" so the user sees it and can still reject back to base.
-                var converged = ValueEquals(oursValue, mainValue);
-                (converged ? this.incoming : this.conflicts).Add(new KVConflict
+                // Both sides wrote the same value: two edits met on the same data, so it is reported, but with a
+                // fixed outcome — there is nothing to choose, so it is neither accepted nor rejected.
+                if (ValueEquals(oursValue, mainValue))
                 {
-                    Path = path, Kind = converged ? KVConflictKind.Incoming : KVConflictKind.Value,
-                    BaseValue = baseValue, MainValue = mainValue, OursValue = oursValue,
-                });
+                    this.conflicts.Add(new KVConflict
+                    {
+                        Path = path, Kind = KVConflictKind.Converged,
+                        BaseValue = baseValue, MainValue = mainValue, OursValue = oursValue,
+                        Resolution = KVConflictResolution.Theirs,
+                    });
+                }
+                else
+                {
+                    // An array both sides changed: an order-only difference is its own conflict, and additions
+                    // and removals that combine cleanly default to keeping both. Anything else is a plain value.
+                    var kind = KVConflictKind.Value;
+                    KVValue? merged = null;
+                    if (mainValue is not null && KVElementMerge.TryClassify(baseValue, oursValue, mainValue, out var elementKind, out var elementMerged))
+                    {
+                        kind = elementKind;
+                        merged = elementMerged;
+                    }
+
+                    this.conflicts.Add(new KVConflict
+                    {
+                        Path = path, Kind = kind,
+                        BaseValue = baseValue, MainValue = mainValue, OursValue = oursValue, MergedValue = merged,
+                        Resolution = kind == KVConflictKind.ElementMerge ? KVConflictResolution.Both : KVConflictResolution.Unresolved,
+                    });
+                }
+
                 this.consumed.Add(path);
             }
         }

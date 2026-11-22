@@ -45,14 +45,16 @@ export interface DomainEvent { type: string; payload: string; raisedAt: string; 
 export interface RebaseConflict {
   path: string;
   displayPath: string;
-  kind: 'Value' | 'DeleteEdit' | 'Structural' | 'Incoming' | 'IncomingItem' | 'Order';
-  resolution: 'Unresolved' | 'Ours' | 'Theirs' | 'Custom';
+  kind: 'Value' | 'DeleteEdit' | 'Structural' | 'Incoming' | 'IncomingItem' | 'Order' | 'Converged' | 'ElementOrder' | 'ElementMerge' | 'Computed';
+  resolution: 'Unresolved' | 'Ours' | 'Theirs' | 'Both';
   baseValue: unknown;
   mainValue: unknown;
   oursValue: unknown;
+  // ElementMerge only: the array with both sides' element changes, applied by the Both resolution.
+  mergedValue: unknown;
   isIncoming: boolean;
   requiresResolution: boolean;
-  // A conflict with a fixed outcome (Order): shown for information, it cannot be resolved.
+  // A conflict with a fixed outcome (Order, Converged, Computed): shown for information, it cannot be resolved.
   isFixed: boolean;
 }
 
@@ -180,8 +182,8 @@ export class ModelApiService {
     return this.http.post<RebaseResult>(`${this.draftUrl(model, id, draftId)}/rebase`, {});
   }
 
-  resolveConflict(model: string, id: string, draftId: string, path: string, resolution: 'Ours' | 'Theirs' | 'Custom', value?: unknown): Observable<RebaseResult> {
-    return this.http.post<RebaseResult>(`${this.draftUrl(model, id, draftId)}/rebase/resolve`, { path, resolution, value });
+  resolveConflict(model: string, id: string, draftId: string, path: string, resolution: 'Ours' | 'Theirs' | 'Both'): Observable<RebaseResult> {
+    return this.http.post<RebaseResult>(`${this.draftUrl(model, id, draftId)}/rebase/resolve`, { path, resolution });
   }
 
   finishRebase(model: string, id: string, draftId: string): Observable<AggregateDraft> {

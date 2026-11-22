@@ -15,6 +15,14 @@ public class KVFieldDefinition : KVDefinition
     // sourced from the parent (see KVOverlay inheritance). Editable on a parentless master.
     public bool IsInherited { get; init; }
 
+    /// <summary>
+    /// Declared in the DSL via <c>Computed()</c>: the value is recalculated from other values by a
+    /// <c>Computed(...)</c> reaction, never entered. It is patch read-only (<see cref="KVDefinition.IsPatchReadOnly"/>),
+    /// it is the only kind of field a computed reaction may write, and a rebase does not ask about it: it is
+    /// recalculated against the merged data after the rebase (<see cref="KVRootNode.Recompute(Model.KVRebaseResult)"/>).
+    /// </summary>
+    public bool IsComputed { get; init; }
+
     public List<KVCompiledValidationRule> ValidationRules { get; } = new();
 
     // Create-time default, materialized into the overlay by ApplyDefaults where the field is unset.

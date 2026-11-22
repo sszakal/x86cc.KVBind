@@ -78,6 +78,7 @@ public sealed class KVBindBuilder<TEntity>
             ValueType = typeof(TValue),
             IsInherited = options.IsInherited,
             IsPatchReadOnly = options.IsPatchReadOnly,
+            IsComputed = options.IsComputed,
             AllowedValues = options.AllowedValuesDefinition,
             HasDefault = options.HasDefault,
             DefaultValue = options.DefaultValue,
@@ -322,7 +323,28 @@ public sealed class KVBindBuilder<TEntity>
 
         var builder = new KVChangePathBuilder<TEntity>(ResolveSelectorKey);
         var changePath = path(builder);
-        this.definition.ChangeReactions.Add(KVChangeReactionDescriptor.Create(changePath, action));
+        this.definition.ChangeReactions.Add(KVChangeReactionDescriptor.Create(changePath, action, isComputed: false));
+    }
+
+    /// <summary>
+    /// A change reaction that recalculates computed fields (<c>Computed()</c> on the field) from other values.
+    /// It runs whenever an <see cref="OnChange"/> reaction on the same path would, and it may only write
+    /// computed fields: it cannot write other fields, raise domain events, or add, remove, move, reset or
+    /// discard anything (each throws). Because it only recalculates, it is safe to run again: after a rebase,
+    /// <see cref="KVRootNode.Recompute(Model.KVRebaseResult)"/> runs the computed reactions whose watched values the
+    /// incoming commits changed, and no <see cref="OnChange"/> reaction (their effects are already in those commits
+    /// and in the draft).
+    /// </summary>
+    public void Computed(
+        Func<KVChangePathBuilder<TEntity>, KVChangePath> path,
+        Expression<Func<TEntity, Action<KVChangeContext<TEntity>>>> action)
+    {
+        ArgumentNullException.ThrowIfNull(path);
+        ArgumentNullException.ThrowIfNull(action);
+
+        var builder = new KVChangePathBuilder<TEntity>(ResolveSelectorKey);
+        var changePath = path(builder);
+        this.definition.ChangeReactions.Add(KVChangeReactionDescriptor.Create(changePath, action, isComputed: true));
     }
 
     private static KVNodeDefinition RehomeFieldGroup(KVNodeDefinition source, string subSegmentPath, Func<KVNode, KVNode> getChildNode)

@@ -150,7 +150,7 @@ public static class AggregateEndpoints
         group.MapPost("/{id:guid}/drafts/{draftId:guid}/rebase/resolve", (HttpContext context, Guid id, Guid draftId, ResolveRebaseConflictRequest request, AggregateService service, CancellationToken cancellationToken) =>
                 WithModelAsync(context, modelName, async model => OkOrNotFound(await service.ResolveRebaseConflictAsync(model, id, draftId, request, cancellationToken))))
             .WithName($"Resolve{namePrefix}DraftRebaseConflict")
-            .WithSummary("Resolves one rebase conflict (Ours, Theirs or Custom).");
+            .WithSummary("Resolves one rebase conflict (Ours, Theirs, or Both for a combinable array).");
 
         group.MapPost("/{id:guid}/drafts/{draftId:guid}/rebase/finish", (HttpContext context, Guid id, Guid draftId, AggregateService service, CancellationToken cancellationToken) =>
                 WithModelAsync(context, modelName, async model => OkOrNotFound(await service.FinishRebaseAsync(model, id, draftId, cancellationToken))))

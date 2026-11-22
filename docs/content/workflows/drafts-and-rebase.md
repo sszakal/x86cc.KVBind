@@ -58,22 +58,24 @@ The commit carries `PreviousCommitId = overlay.BaseCommitId`. Before applying it
 `BeginRebase` takes the latest snapshot and the commits made since the draft's base, oldest first:
 
 ```csharp
-var outcome = overlay.BeginRebase(latestSnapshot, missingCommits);
+var outcome = overlay.BeginRebase(latestSnapshot, missingCommits, definition);
 
 switch (outcome)
 {
     case KVRebaseOutcome.AlreadyCurrent:          // nothing to do, no rebase started
         break;
     case KVRebaseOutcome.CanAutomerge:            // only incoming changes; review is optional
-        overlay.FinishRebase();
+        Finish(overlay);
         break;
     case KVRebaseOutcome.HasUnresolvedConflicts:  // a decision is required
         foreach (var conflict in overlay.Conflicts.Where(c => c.RequiresResolution))
             overlay.ResolveConflict(conflict.Path, KVConflictResolution.Ours);
-        overlay.FinishRebase();
+        Finish(overlay);
         break;
 }
 ```
+
+`Finish` finishes the rebase, binds the draft and recalculates its computed fields (see [After a rebase](#after-a-rebase)). Passing the `definition` to `BeginRebase` keeps computed fields out of the decisions.
 
 `overlay.Conflicts` is the review list. Each `KVConflict` has a `Path`, a `Kind`, and the `BaseValue`, `MainValue` (upstream) and `OursValue` (draft); `null` means the path was absent on that side.
 
@@ -83,10 +85,14 @@ switch (outcome)
 | --- | --- | --- |
 | `Value` | yes | Both sides changed the same field to different values. |
 | `DeleteEdit` | yes | One side deleted a path or subtree the other modified. |
-| `Structural` | yes | Both sides switched a polymorphic node's `$type` to different types; resolved as a whole (Ours or Theirs, not Custom). |
+| `Structural` | yes | Both sides switched a polymorphic node's `$type` to different types; resolved as a whole (Ours or Theirs). When a node and a node inside it were both switched, the outer node is the one choice: it covers the inner one, so each side keeps its whole branch. |
+| `ElementOrder` | yes | Both sides set an array field (a multi-select) to the same elements in a different order. Ours or Theirs keeps that side's order. |
+| `ElementMerge` | yes, with a default | Both sides changed an array field by adding and removing elements without reordering the ones they kept. One entry for the whole array, resolved by default as `Both`: `MergedValue` holds upstream's order without the elements the draft removed, followed by the draft's additions, so it never blocks finishing. Ours or Theirs can be chosen instead. A reorder on either side, or a list with repeated elements, is a plain `Value` conflict. |
 | `Incoming` | no | Upstream changed something the draft did not touch. Defaults to accept. |
 | `IncomingItem` | no | Upstream added or removed a collection item the draft did not touch. Defaults to accept. |
 | `Order` | no — fixed | The draft reordered a collection whose membership upstream also changed. The merged order is upstream's, with the draft's new items appended; the entry reports the draft's lost order (`Path` is the collection, the values are the `$items` lists). Always `Theirs`; `ResolveConflict` throws (`IsFixed`). |
+| `Computed` | no — fixed | A computed field (`Computed()`) that upstream changed, alone or together with the draft. Its value is recalculated, not chosen: upstream's value is taken and `root.Recompute(rebase)` recalculates it against the merged data. `ResolveConflict` throws (`IsFixed`). Only produced when `BeginRebase` is given the definition; without it, both sides changing a total is an ordinary `Value` conflict. |
+| `Converged` | no — fixed | Both sides changed the same field to the same value (for example both initialized a nested node, or added the same named item, with the same data: one entry per field, `$type` included). Reported because two edits met on the same data, but there is nothing to choose: it is neither accepted nor rejected, and `ResolveConflict` throws (`IsFixed`). The draft's redundant copy is dropped when the rebase finishes. To make it a choice, cancel the rebase, edit the value so the two sides differ, and rebase again. |
 
 Collection order: when upstream left a collection's membership as it was, the draft's list (its additions, removals and order) stands. When both sides changed it, the merged list is framed by upstream's order, and a reorder in the draft is reported as an `Order` entry.
 
@@ -96,16 +102,29 @@ Collection order: when upstream left a collection's membership as it was, the dr
 | --- | --- | --- |
 | `Ours` | keep the draft's value | reject — pin the pre-rebase value as a counter-edit |
 | `Theirs` | take upstream's value | accept (the default) |
-| `Custom` | use a supplied value (plain value conflicts only) | — |
+| `Both` | ours + theirs: the combined array in `MergedValue` (`ElementMerge` only, its default) | — |
 
-`FinishRebase()` applies every resolution, swaps the overlay's base to the target and clears the rebase state; it throws while a conflict is unresolved. `CancelRebase()` aborts but keeps the draft on its original, stale base. A rebase in progress can be persisted and later restored with `RestoreRebaseState(target, conflicts)`.
+A rebase only chooses between the sides; it never takes a value of its own. To end up with a value neither side has, pick a side, finish the rebase and edit the draft as usual (a patch, with its reactions and validation), or cancel the rebase, edit, and rebase again.
+
+`overlay.FinishRebase()` applies every resolution, swaps the overlay's base to the target and clears the rebase state; it throws while a conflict is unresolved. It returns a `KVRebaseResult` (`IncomingPaths`: what the incoming commits changed) for the recalculation below. `CancelRebase()` aborts but keeps the draft on its original, stale base. A rebase in progress can be persisted and later restored with `RestoreRebaseState(target, conflicts)`.
 
 ### After a rebase
 
-A rebase works on overlays without a bound aggregate, so no change reactions run during it. Bind the draft and refresh derived values before persisting it:
+A rebase works on overlays without a bound aggregate, so no change reaction runs during it. What a merge can make stale is a value calculated from both sides' data: a total over one user's changed line and another user's new line. Finish the rebase on the bound draft:
 
 ```csharp
-overlay.FinishRebase();
-var agreement = KVRootNode.Create<Agreement>(overlay, definition);
-agreement.NotifyReplaced();
+void Finish(KVOverlay overlay)
+{
+    KVRebaseResult rebase = overlay.FinishRebase();
+    var agreement = KVRootNode.Create<Agreement>(overlay, definition);   // bind after finishing
+    KVPatchResult recalculated = agreement.Recompute(rebase);
+}
 ```
+
+Bind the draft after `FinishRebase()`: during a rebase the overlay already holds the merged item lists but not the data of items upstream added, so it is no consistent view (a draft bound earlier is bound again by `Recompute`).
+
+It runs the [computed reactions](/behavior/change-reactions#computed-fields) (`Computed(...)`) that watch a value the incoming commits changed, innermost first, and returns the computed fields that changed (old and new value), so a UI can show "recalculated: Total 300 → 350" apart from the merged data. A computed reaction whose inputs upstream did not touch does not run: the draft's own value already counts the draft's edits.
+
+**No `OnChange` reaction runs.** The incoming commits already hold what their reactions did (they ran when the other user made those edits), and the draft holds what its own reactions did. Running them again would raise their domain events twice, or reset or clear data again, and the user would take it for a change the rebase made. See [OnChange vs Computed](/behavior/change-reactions#onchange-vs-computed).
+
+`root.NotifyReplaced()` still exists for code that wants every reaction, side effects included, to run against the merged data.

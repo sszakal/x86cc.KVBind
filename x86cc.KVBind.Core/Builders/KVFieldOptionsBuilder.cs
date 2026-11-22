@@ -28,6 +28,8 @@ public class KVFieldOptionsBuilder<TValue>
 
     internal bool IsPatchReadOnly { get; private set; }
 
+    internal bool IsComputed { get; private set; }
+
     public KVFieldOptionsBuilder<TValue> Required()
     {
         this.IsRequired = true;
@@ -83,6 +85,15 @@ public class KVFieldOptionsBuilder<TValue>
     // Patches may not write this field; it only changes through application code. See KVDefinition.IsPatchReadOnly.
     public KVFieldOptionsBuilder<TValue> PatchReadOnly()
     {
+        this.IsPatchReadOnly = true;
+        return this;
+    }
+
+    // The value is recalculated from other values by a Computed(...) reaction, never entered: patch
+    // read-only, and recalculated after a rebase instead of being reviewed. See KVFieldDefinition.IsComputed.
+    public KVFieldOptionsBuilder<TValue> Computed()
+    {
+        this.IsComputed = true;
         this.IsPatchReadOnly = true;
         return this;
     }

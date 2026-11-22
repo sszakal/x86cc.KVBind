@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using x86cc.KVBind.Core.Model;
 
 namespace x86cc.KVBind.Core;
@@ -150,6 +151,40 @@ public abstract class KVRootNode : KVNode
         KVChangeReactionRuntime.EmitReplaced(this, path);
     }
 
+    /// <summary>
+    /// Recalculates what a finished rebase made stale (<paramref name="rebase"/>, from
+    /// <see cref="KVOverlay.FinishRebase"/>): the computed reactions (declared with <c>Computed(...)</c>) that watch a
+    /// value the incoming commits changed run again, innermost nodes first. No <c>OnChange</c> reaction runs: the
+    /// incoming commits already hold what their reactions did, and the draft holds what its own did, so nothing is
+    /// reset, raised or written twice. Bind the draft after the rebase finished (while it is in progress the
+    /// overlay is no consistent view); a draft bound earlier is bound again. The result lists the computed fields
+    /// that changed, with their merged and their recalculated value. Start the rebase with the definition
+    /// (<see cref="KVOverlay.BeginRebase(KVSnapshot, IReadOnlyList{KVCommit}, KVNodeDefinition)"/>) so that
+    /// computed fields are not offered as conflicts.
+    /// </summary>
+    public KVPatchResult Recompute(KVRebaseResult rebase)
+    {
+        ArgumentNullException.ThrowIfNull(rebase);
+        if (this.Model.Overlay.IsRebasing)
+            throw new InvalidOperationException("The rebase is still in progress; finish it (KVOverlay.FinishRebase) first.");
+
+        this.Bind(this.Model, this.Definition);
+        return this.RecordRecompute(rebase.IncomingPaths);
+    }
+
+    /// <summary>
+    /// Runs the computed reactions (declared with <c>Computed(...)</c>) that watch <paramref name="path"/> or
+    /// anything beneath it (default: every one), innermost nodes first, without running any <c>OnChange</c>
+    /// reaction. Use it after the overlay was changed directly in a way that may have made computed fields
+    /// stale, for example after a draft migration (<c>KVMigrator.RebaseDraft</c>). The result lists the computed
+    /// fields that changed. To let every reaction recompute, side effects included, use <see cref="NotifyReplaced"/>.
+    /// </summary>
+    public KVPatchResult Recompute(string path = "")
+    {
+        ArgumentNullException.ThrowIfNull(path);
+        return this.RecordRecompute([KVPath.Normalize(path)]);
+    }
+
     public KVCommit CreateCommit(DateTimeOffset timestamp)
     {
         var validation = this.Validate();
@@ -230,5 +265,22 @@ public abstract class KVRootNode : KVNode
         // HasInheritance reliably means "bound as a child" for the funnel check in Create.
         if (parentSnapshot is not null)
             overlay.SetInheritance(parentSnapshot, definition.InheritedPrefixes);
+    }
+
+    private KVPatchResult RecordRecompute(IReadOnlyList<string> changedPaths)
+    {
+        var state = this.ReactionExecutionState;
+        var recorder = new KVPatchChangeRecorder(state.Recorder);
+        state.Recorder = recorder;
+        try
+        {
+            KVChangeReactionRuntime.Recompute(this, changedPaths);
+        }
+        finally
+        {
+            state.Recorder = recorder.Outer;
+        }
+
+        return new KVPatchResult(recorder.ToDeltas(), this.Validate);
     }
 }

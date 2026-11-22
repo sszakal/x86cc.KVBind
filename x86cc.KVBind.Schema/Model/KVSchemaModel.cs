@@ -74,6 +74,12 @@ public sealed class KVFieldSchema
 
     public bool IsReadOnly { get; set; }
 
+    /// <summary>
+    /// True for a computed field (<c>Computed()</c>): its value is recalculated from other values, never entered
+    /// (it is also <see cref="IsReadOnly"/>).
+    /// </summary>
+    public bool IsComputed { get; set; }
+
     public bool IsInherited { get; set; }
 
     public bool HasDefault { get; set; }

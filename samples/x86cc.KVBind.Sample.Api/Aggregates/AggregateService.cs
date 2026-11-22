@@ -432,18 +432,9 @@ public sealed class AggregateService(IDocumentSession session, RequestTimings ti
         // "theirs" inside BeginRebase. The latest snapshot supplies the identity stamped on finish.
         var missingCommits = await this.LoadCommitsAfterAsync(model, id, overlay.Snapshot.LastCommitId, overlay.Snapshot.LastCommitTimestamp, snapshotDocument.Snapshot.LastCommitId, cancellationToken);
 
-        var outcome = timings.Measure("rebase", () => overlay.BeginRebase(snapshotDocument.Snapshot, missingCommits));
-
-        // Derived values are recomputed when the rebase finishes, so a conflict on one is no real conflict.
-        foreach (var conflict in overlay.Conflicts.Where(c => c.RequiresResolution && IsDerived(model, c.Path)).ToArray())
-        {
-            overlay.ResolveConflict(conflict.Path, KVConflictResolution.Theirs);
-        }
-
-        if (outcome == KVRebaseOutcome.HasUnresolvedConflicts && !overlay.HasUnresolvedConflicts)
-        {
-            outcome = KVRebaseOutcome.CanAutomerge;
-        }
+        // With the definition, computed fields (totals) are not offered as conflicts: they are recalculated
+        // when the rebase finishes.
+        var outcome = timings.Measure("rebase", () => overlay.BeginRebase(snapshotDocument.Snapshot, missingCommits, model.Definition));
 
         draft.UpdateFrom(overlay);
         session.Store(draft);
@@ -467,21 +458,17 @@ public sealed class AggregateService(IDocumentSession session, RequestTimings ti
         }
 
         var draft = context.Value.Draft;
-        if (!Enum.TryParse<KVConflictResolution>(request.Resolution, ignoreCase: true, out var resolution)
-            || resolution == KVConflictResolution.Unresolved)
-        {
-            throw new ApiRequestException($"Invalid resolution '{request.Resolution}'. Use Ours, Theirs or Custom.");
-        }
 
-        var customValue = resolution == KVConflictResolution.Custom ? ToConflictValue(request.Value) : null;
-        if (resolution == KVConflictResolution.Custom && customValue is null)
+        // A rebase only chooses between the sides; a different value is an edit, made once the rebase finished.
+        if (!Enum.TryParse<KVConflictResolution>(request.Resolution, ignoreCase: true, out var resolution)
+            || resolution == KVConflictResolution.Unresolved
+            || !Enum.IsDefined(resolution))
         {
-            // Reject now instead of letting finish fail later with "Custom resolution ... has no value".
-            throw new ApiRequestException($"A Custom resolution for '{request.Path}' needs a non-null value.");
+            throw new ApiRequestException($"Invalid resolution '{request.Resolution}'. Use Ours, Theirs or Both.");
         }
 
         var overlay = draft.ToOverlay();
-        ApiRequestException.Run(() => overlay.ResolveConflict(request.Path, resolution, customValue));
+        ApiRequestException.Run(() => overlay.ResolveConflict(request.Path, resolution));
         draft.UpdateFrom(overlay);
         session.Store(draft);
         await timings.MeasureAsync("persist", () => session.SaveChangesAsync(cancellationToken));
@@ -504,7 +491,8 @@ public sealed class AggregateService(IDocumentSession session, RequestTimings ti
 
         var (draft, snapshotDocument, parentSnapshot) = context.Value;
         var overlay = draft.ToOverlay();
-        timings.Measure("rebase", () => ApiRequestException.Run(overlay.FinishRebase)); // rejected while a conflict is unresolved
+
+        var rebase = timings.Measure("rebase", () => ApiRequestException.Run(() => overlay.FinishRebase())); // rejected while a conflict is unresolved
 
         // The draft now sits on the rebase target. If the aggregate moved on while the rebase was open, that
         // target is no longer the current snapshot, so it is kept as this draft's base.
@@ -513,12 +501,11 @@ public sealed class AggregateService(IDocumentSession session, RequestTimings ti
             session.Store(new AggregateBaseSnapshotDocument { Id = targetCommit, Model = model.Name, AggregateId = id, Snapshot = overlay.Snapshot.Clone() });
         }
 
-        // Rebase runs no change reactions: recompute derived values against the merged data.
+        // Recalculate the computed fields (totals) the incoming commits made stale; no other reaction runs.
         var root = timings.Measure("bind", () => model.Bind(overlay, parentSnapshot));
-        timings.Measure("react", () => root.NotifyReplaced());
+        timings.Measure("react", () => root.Recompute(rebase));
 
         draft.UpdateFrom(overlay);
-        draft.PendingEvents.AddRange(ToEventRecords(root.DequeueEvents()));
         session.Store(draft);
         await timings.MeasureAsync("persist", () => session.SaveChangesAsync(cancellationToken));
 
@@ -544,24 +531,6 @@ public sealed class AggregateService(IDocumentSession session, RequestTimings ti
     }
 
     // ── Rebase and history helpers ──────────────────────────────────────────────────
-
-    // A derived path is a schema path ("TotalCost"), or "**/Key" for that field at any depth, as in a
-    // recursive tree where the same total sits on every level.
-    private static bool IsDerived(IAggregateModel model, string path)
-    {
-        var schemaPath = model.Schema.ToSchemaPath(path);
-        foreach (var derived in model.DerivedPaths)
-        {
-            if (derived.StartsWith("**/", StringComparison.Ordinal)
-                ? schemaPath == derived[3..] || schemaPath.EndsWith(derived[2..], StringComparison.Ordinal)
-                : schemaPath == derived)
-            {
-                return true;
-            }
-        }
-
-        return false;
-    }
 
     // Walks back from the latest commit to the base. A missing commit on the way gives null when strict, else
     // ends the walk there.
@@ -744,6 +713,7 @@ public sealed class AggregateService(IDocumentSession session, RequestTimings ti
         conflict.BaseValue?.Value,
         conflict.MainValue?.Value,
         conflict.OursValue?.Value,
+        conflict.MergedValue?.Value,
         conflict.IsIncoming,
         conflict.RequiresResolution,
         conflict.IsFixed);
@@ -813,12 +783,6 @@ public sealed class AggregateService(IDocumentSession session, RequestTimings ti
     }
 
     private static object? ToScalarValue(JsonElement? value) => value is null ? null : NormalizeValue(value.Value);
-
-    private static KVValue? ToConflictValue(JsonElement? value)
-    {
-        var scalar = ToScalarValue(value);
-        return scalar is null ? null : KVValue.FromObject(scalar);
-    }
 
     private static object? NormalizeValue(JsonElement json) => json.ValueKind switch
     {
@@ -908,7 +872,7 @@ public sealed class AggregateService(IDocumentSession session, RequestTimings ti
     // A draft opened before a deployment's migration is still in the old layout. Its snapshot was migrated
     // on load (LoadSnapshotAsync), so move the draft onto it now: its changes are migrated and merged with
     // everything committed since its base, the committed side winning every conflict. What the draft lost
-    // is kept as notices for the user. Conflicts on derived values are not news: they are recomputed.
+    // is kept as notices for the user. Conflicts on computed fields are not news: they are recalculated.
     private async Task MigrateDraftAsync(
         IAggregateModel model, AggregateDraftDocument draft, AggregateSnapshotDocument latest, KVSnapshot? parentSnapshot, CancellationToken cancellationToken)
     {
@@ -920,14 +884,13 @@ public sealed class AggregateService(IDocumentSession session, RequestTimings ti
         var overlay = draft.ToOverlay();
         var result = timings.Measure("migrate", () => KVMigrator.RebaseDraft(overlay, latest.Snapshot, model.Definition));
 
-        // Migration runs no change reactions: recompute derived values against the migrated data.
+        // Migration runs no change reactions: recalculate the computed fields against the migrated data
+        // (the migrator does not report conflicts on them). No other reaction runs.
         var root = timings.Measure("bind", () => model.Bind(overlay, parentSnapshot));
-        timings.Measure("react", () => root.NotifyReplaced());
+        timings.Measure("react", () => root.Recompute());
 
         draft.UpdateFrom(overlay);
-        draft.PendingEvents.AddRange(ToEventRecords(root.DequeueEvents()));
         draft.MigrationNotices.AddRange(result.ResolvedConflicts
-            .Where(conflict => !IsDerived(model, conflict.Path))
             .Select(conflict => new DraftMigrationNotice
             {
                 Path = conflict.Path,

@@ -346,6 +346,10 @@ public partial class RatingSection : KVFieldGroupNode
     [KVBind(nameof(QuotedAt))]
     public partial DateTimeOffset? QuotedAt { get; set; }
 
+    // Computed reaction on the rate: the insured value is the application's.
+    public void RecalculatePremium(KVChangeContext<RatingSection> context) =>
+        this.Recalculate(((UnderwritingApplication)this.Parent!).TotalInsuredValue);
+
     // Premium = insured value / 1000 × base rate × modifier, once a rate is set.
     public void Recalculate(decimal totalInsuredValue)
     {

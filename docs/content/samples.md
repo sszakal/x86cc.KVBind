@@ -63,7 +63,7 @@ The scenario tests in `x86cc.KVBind.IntegrationTests/Underwriting` follow the sa
 | Nested nodes | `Insured` (PERSON / COMPANY, default COMPANY, required), `Vessel` |
 | Change reactions | totals follow Value / Added / Removed / Moved / Replaced changes |
 | Domain events | raised by operations, pending on the draft, published with the commit |
-| Drafts, rebase, concurrency | every conflict kind, Ours / Theirs / Custom, stale commits |
+| Drafts, rebase, concurrency | every conflict kind, Ours / Theirs / Both, stale commits |
 | Migrations | rename + backfill, replace nested type, remove + backfill; on read and in batch |
 | Inheritance | `Program` terms inherited from a parent application |
 

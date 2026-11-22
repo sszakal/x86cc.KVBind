@@ -1,18 +1,16 @@
 import { CommonModule } from '@angular/common';
 import { Component, OnInit } from '@angular/core';
-import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, Router } from '@angular/router';
 import { ModelApiService, RebaseConflict, errorText } from './model-api.service';
 
 interface ConflictRow extends RebaseConflict {
-  customValue: string;
   busy: boolean;
 }
 
 @Component({
   selector: 'app-draft-rebase',
   standalone: true,
-  imports: [CommonModule, FormsModule],
+  imports: [CommonModule],
   template: `
     <div class="mx-auto max-w-4xl space-y-6">
       <div class="rounded-2xl border border-amber-200 bg-amber-50 p-6 dark:border-amber-900/60 dark:bg-amber-950/20">
@@ -97,6 +95,52 @@ interface ConflictRow extends RebaseConflict {
                   <button class="rounded-lg border px-4 py-2 text-sm font-medium transition-colors"
                     [ngClass]="btnClass(row, 'Theirs')" [disabled]="row.busy" (click)="resolve(row, 'Theirs')">Accept deletion</button>
                 </div>
+              } @else if (row.kind === 'ElementOrder') {
+                <p class="mt-3 text-sm text-gray-600 dark:text-gray-400">
+                  Order mismatch: you and upstream chose the same values in a different order. Pick the order to keep.
+                </p>
+                <div class="mt-4 grid gap-3 sm:grid-cols-2">
+                  <div class="rounded-lg border border-blue-200 bg-blue-50/50 p-3 dark:border-blue-900/50 dark:bg-blue-950/20">
+                    <p class="text-[11px] font-medium uppercase text-blue-500">Upstream order (theirs)</p>
+                    <p class="mt-1 text-sm text-gray-700 dark:text-gray-200">{{ order(row.mainValue) }}</p>
+                  </div>
+                  <div class="rounded-lg border border-brand-200 bg-brand-50/50 p-3 dark:border-brand-900/50 dark:bg-brand-950/20">
+                    <p class="text-[11px] font-medium uppercase text-brand-500">My order (ours)</p>
+                    <p class="mt-1 text-sm text-gray-700 dark:text-gray-200">{{ order(row.oursValue) }}</p>
+                  </div>
+                </div>
+                <div class="mt-3 flex flex-wrap gap-2">
+                  <button class="rounded-lg border px-4 py-2 text-sm font-medium transition-colors"
+                    [ngClass]="btnClass(row, 'Theirs')" [disabled]="row.busy" (click)="resolve(row, 'Theirs')">Take upstream order</button>
+                  <button class="rounded-lg border px-4 py-2 text-sm font-medium transition-colors"
+                    [ngClass]="btnClass(row, 'Ours')" [disabled]="row.busy" (click)="resolve(row, 'Ours')">Keep my order</button>
+                </div>
+              } @else if (row.kind === 'ElementMerge') {
+                <p class="mt-3 text-sm text-gray-600 dark:text-gray-400">
+                  You and upstream both added or removed values here, without overlapping. Both sets of changes are kept unless you pick one side.
+                </p>
+                <div class="mt-4 grid gap-3 sm:grid-cols-3">
+                  <div class="rounded-lg border border-blue-200 bg-blue-50/50 p-3 dark:border-blue-900/50 dark:bg-blue-950/20">
+                    <p class="text-[11px] font-medium uppercase text-blue-500">Upstream (theirs)</p>
+                    <p class="mt-1 text-sm text-gray-700 dark:text-gray-200">{{ order(row.mainValue) }}</p>
+                  </div>
+                  <div class="rounded-lg border border-brand-200 bg-brand-50/50 p-3 dark:border-brand-900/50 dark:bg-brand-950/20">
+                    <p class="text-[11px] font-medium uppercase text-brand-500">Mine (ours)</p>
+                    <p class="mt-1 text-sm text-gray-700 dark:text-gray-200">{{ order(row.oursValue) }}</p>
+                  </div>
+                  <div class="rounded-lg border border-emerald-200 bg-emerald-50/50 p-3 dark:border-emerald-900/50 dark:bg-emerald-950/20">
+                    <p class="text-[11px] font-medium uppercase text-emerald-600">Both (default)</p>
+                    <p class="mt-1 text-sm text-gray-700 dark:text-gray-200">{{ order(row.mergedValue) }}</p>
+                  </div>
+                </div>
+                <div class="mt-3 flex flex-wrap gap-2">
+                  <button class="rounded-lg border px-4 py-2 text-sm font-medium transition-colors"
+                    [ngClass]="btnClass(row, 'Both')" [disabled]="row.busy" (click)="resolve(row, 'Both')">Keep both</button>
+                  <button class="rounded-lg border px-4 py-2 text-sm font-medium transition-colors"
+                    [ngClass]="btnClass(row, 'Theirs')" [disabled]="row.busy" (click)="resolve(row, 'Theirs')">Take theirs</button>
+                  <button class="rounded-lg border px-4 py-2 text-sm font-medium transition-colors"
+                    [ngClass]="btnClass(row, 'Ours')" [disabled]="row.busy" (click)="resolve(row, 'Ours')">Keep mine</button>
+                </div>
               } @else {
                 <div class="mt-4 grid gap-3 sm:grid-cols-3">
                   <div class="rounded-lg border border-gray-200 p-3 dark:border-gray-800">
@@ -117,11 +161,7 @@ interface ConflictRow extends RebaseConflict {
                     [ngClass]="btnClass(row, 'Theirs')" [disabled]="row.busy" (click)="resolve(row, 'Theirs')">Take theirs</button>
                   <button class="rounded-lg border px-4 py-2 text-sm font-medium transition-colors"
                     [ngClass]="btnClass(row, 'Ours')" [disabled]="row.busy" (click)="resolve(row, 'Ours')">Keep mine</button>
-                  <span class="text-xs text-gray-400">or</span>
-                  <input class="h-9 w-40 rounded-lg border border-gray-300 px-3 text-sm dark:border-gray-700 dark:bg-gray-900 dark:text-white"
-                    [(ngModel)]="row.customValue" placeholder="custom value" [disabled]="row.busy" />
-                  <button class="rounded-lg border border-gray-300 px-3 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50 dark:border-gray-700 dark:text-gray-300 dark:hover:bg-gray-800"
-                    [disabled]="row.busy || !row.customValue" (click)="resolve(row, 'Custom')">Use custom</button>
+                  <span class="text-xs text-gray-400">Need another value? Pick a side, finish the merge, then edit it.</span>
                 </div>
               }
             </div>
@@ -129,11 +169,42 @@ interface ConflictRow extends RebaseConflict {
         </div>
       }
 
+      <!-- ═══ FIXED — both made the same change: reported, no choice ═══ -->
+      @if (convergedRows.length > 0) {
+        <div>
+          <h2 class="mb-2 text-sm font-semibold uppercase tracking-wide text-gray-500">Same change on both sides · nothing to choose</h2>
+          @for (row of convergedRows; track row.path) {
+            <div class="mb-2 rounded-xl border border-gray-200 bg-white p-4 dark:border-gray-800 dark:bg-white/[0.03]">
+              <code class="text-sm font-medium text-gray-900 dark:text-white">{{ row.displayPath || row.path }}</code>
+              <p class="mt-0.5 text-xs text-gray-500 dark:text-gray-400">
+                You and upstream both set this to "{{ display(row.mainValue) }}". To choose a different value, cancel the merge, edit it and merge again.
+              </p>
+            </div>
+          }
+        </div>
+      }
+
+      <!-- ═══ FIXED — computed fields: recalculated, no choice ═══ -->
+      @if (computedRows.length > 0) {
+        <div>
+          <h2 class="mb-2 text-sm font-semibold uppercase tracking-wide text-gray-500">Computed · recalculated when you finish</h2>
+          @for (row of computedRows; track row.path) {
+            <div class="mb-2 rounded-xl border border-gray-200 bg-white p-4 dark:border-gray-800 dark:bg-white/[0.03]">
+              <code class="text-sm font-medium text-gray-900 dark:text-white">{{ row.displayPath || row.path }}</code>
+              <p class="mt-0.5 text-xs text-gray-500 dark:text-gray-400">
+                Calculated from other values, so there is nothing to choose: it is recalculated from the merged data
+                (upstream has "{{ display(row.mainValue) }}"@if (row.oursValue != null) {, you have "{{ display(row.oursValue) }}"}).
+              </p>
+            </div>
+          }
+        </div>
+      }
+
       <!-- ═══ FIXED — reported, no choice ═══ -->
-      @if (fixedRows.length > 0) {
+      @if (orderRows.length > 0) {
         <div>
           <h2 class="mb-2 text-sm font-semibold uppercase tracking-wide text-gray-500">Order · taken from upstream</h2>
-          @for (row of fixedRows; track row.path) {
+          @for (row of orderRows; track row.path) {
             <div class="mb-2 rounded-xl border border-gray-200 bg-white p-4 dark:border-gray-800 dark:bg-white/[0.03]">
               <code class="text-sm font-medium text-gray-900 dark:text-white">{{ row.displayPath || row.path }}</code>
               <p class="mt-0.5 text-xs text-gray-500 dark:text-gray-400">
@@ -220,7 +291,9 @@ export class DraftRebaseComponent implements OnInit {
 
   get conflictRows(): ConflictRow[] { return this.rows.filter(r => r.requiresResolution); }
   get incomingRows(): ConflictRow[] { return this.rows.filter(r => r.isIncoming); }
-  get fixedRows(): ConflictRow[] { return this.rows.filter(r => r.isFixed); }
+  get orderRows(): ConflictRow[] { return this.rows.filter(r => r.kind === 'Order'); }
+  get convergedRows(): ConflictRow[] { return this.rows.filter(r => r.kind === 'Converged'); }
+  get computedRows(): ConflictRow[] { return this.rows.filter(r => r.kind === 'Computed'); }
 
   get resolvedConflictCount(): number {
     return this.conflictRows.filter(r => r.resolution !== 'Unresolved').length;
@@ -239,7 +312,7 @@ export class DraftRebaseComponent implements OnInit {
           this.toEditor();
           return;
         }
-        this.rows = draft.conflicts.map(c => ({ ...c, customValue: '', busy: false }));
+        this.rows = draft.conflicts.map(c => ({ ...c, busy: false }));
       },
       error: err => {
         this.loading = false;
@@ -248,11 +321,11 @@ export class DraftRebaseComponent implements OnInit {
     });
   }
 
-  resolve(row: ConflictRow, resolution: 'Ours' | 'Theirs' | 'Custom'): void {
+  resolve(row: ConflictRow, resolution: 'Ours' | 'Theirs' | 'Both'): void {
     row.busy = true;
     this.error = '';
     this.api
-      .resolveConflict(this.model, this.id, this.draftId, row.path, resolution, resolution === 'Custom' ? row.customValue : undefined)
+      .resolveConflict(this.model, this.id, this.draftId, row.path, resolution)
       .subscribe({
         next: result => {
           row.busy = false;
@@ -316,7 +389,7 @@ export class DraftRebaseComponent implements OnInit {
       return row.resolution === 'Ours' ? 'Kept my edits' : 'Accepted deletion';
     }
     return (
-      ({ Ours: 'Kept mine', Theirs: 'Took theirs', Custom: 'Custom value' } as Record<string, string>)[row.resolution] ??
+      ({ Ours: 'Kept mine', Theirs: 'Took theirs', Both: 'Kept both' } as Record<string, string>)[row.resolution] ??
       row.resolution
     );
   }
@@ -324,6 +397,8 @@ export class DraftRebaseComponent implements OnInit {
   kindLabel(kind: string): string {
     if (kind === 'DeleteEdit') return 'delete / edit';
     if (kind === 'Structural') return 'whole node';
+    if (kind === 'ElementOrder') return 'order mismatch';
+    if (kind === 'ElementMerge') return 'both changed';
     return 'value';
   }
 
@@ -331,9 +406,6 @@ export class DraftRebaseComponent implements OnInit {
   incomingSummary(row: ConflictRow): string {
     if (row.kind === 'IncomingItem') {
       return row.baseValue == null ? 'New item added upstream' : 'Item removed upstream';
-    }
-    if (row.oursValue != null && this.display(row.oursValue) === this.display(row.mainValue)) {
-      return `Both set to "${this.display(row.mainValue)}" — already in sync`;
     }
     if (row.baseValue == null) return `Added upstream: ${this.display(row.mainValue)}`;
     if (row.mainValue == null) return `Removed upstream (was ${this.display(row.baseValue)})`;
@@ -349,8 +421,8 @@ export class DraftRebaseComponent implements OnInit {
   display(value: unknown): string {
     if (value === null || value === undefined) return '(none)';
     if (Array.isArray(value)) {
-      const n = value.length;
-      return `${n} item${n !== 1 ? 's' : ''}`;
+      // A multi-select's values, so an array conflict shows what each side chose.
+      return value.length > 0 ? value.map(v => String(v)).join(', ') : '(none)';
     }
     return String(value);
   }

@@ -37,14 +37,6 @@ public interface IAggregateModel
     /// </summary>
     Func<string, KVSnapshot>? LegacySnapshot { get; }
 
-    /// <summary>
-    /// Stored fields that change reactions derive from other data (e.g. a total). Two drafts that both
-    /// changed the inputs both wrote them, so a rebase would report conflicts on them; the service resolves
-    /// those as Theirs, and finishing the rebase recomputes them (NotifyReplaced). Entries are schema paths
-    /// (no item ids, e.g. <c>Lines/Amount</c>), or <c>**/Key</c> for that field at any depth.
-    /// </summary>
-    IReadOnlyList<string> DerivedPaths { get; }
-
     KVRootNode Bind(KVOverlay overlay, KVSnapshot? parentSnapshot);
 
     /// <summary>Binds a brand-new aggregate, applying its declared defaults.</summary>
@@ -76,8 +68,7 @@ public sealed class AggregateModel<TRoot> : IAggregateModel
         Func<TRoot, string>? profileName = null,
         Func<TRoot, IReadOnlyDictionary<string, object?>>? computed = null,
         bool supportsChildren = false,
-        Func<string, KVSnapshot>? legacySnapshot = null,
-        IReadOnlyList<string>? derivedPaths = null)
+        Func<string, KVSnapshot>? legacySnapshot = null)
     {
         this.Name = name;
         this.Title = title;
@@ -88,7 +79,6 @@ public sealed class AggregateModel<TRoot> : IAggregateModel
         this.SummaryFields = summaryFields;
         this.SupportsChildren = supportsChildren;
         this.LegacySnapshot = legacySnapshot;
-        this.DerivedPaths = derivedPaths ?? [];
         this.profileName = profileName ?? (_ => "default");
         this.computed = computed ?? (_ => new Dictionary<string, object?>(StringComparer.Ordinal));
     }
@@ -110,8 +100,6 @@ public sealed class AggregateModel<TRoot> : IAggregateModel
     public bool SupportsChildren { get; }
 
     public Func<string, KVSnapshot>? LegacySnapshot { get; }
-
-    public IReadOnlyList<string> DerivedPaths { get; }
 
     public KVRootNode Bind(KVOverlay overlay, KVSnapshot? parentSnapshot) =>
         parentSnapshot is null && !overlay.IsMarkedChild

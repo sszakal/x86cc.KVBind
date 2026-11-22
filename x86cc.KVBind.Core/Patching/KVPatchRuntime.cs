@@ -47,7 +47,8 @@ internal static class KVPatchRuntime
     }
 
     // True when the definition declares a PatchReadOnly() member anywhere beneath it. Definitions can be
-    // recursive (a nested type whose items hold that type again), so each one is visited once.
+    // recursive (a nested type whose items hold that type again), so each one is visited once. A computed
+    // field does not count: a reset or discard around it is recalculated, not blocked.
     internal static bool ContainsPatchReadOnly(KVNodeDefinition definition) =>
         ContainsPatchReadOnly(definition, new HashSet<KVNodeDefinition>(ReferenceEqualityComparer.Instance));
 
@@ -58,7 +59,7 @@ internal static class KVPatchRuntime
             return false;
         }
 
-        return definition.Fields.Any(static field => field.IsPatchReadOnly)
+        return definition.Fields.Any(static field => field.IsPatchReadOnly && !field.IsComputed)
             || definition.Nodes.Any(node => node.IsPatchReadOnly || ContainsPatchReadOnly(node, visited))
             || definition.Collections.Any(collection => collection.IsPatchReadOnly
                 || collection.ItemDefinitionsByToken.Values.Any(item => ContainsPatchReadOnly(item.NodeDefinition, visited)))
@@ -148,7 +149,7 @@ internal static class KVPatchOperationRegistry
     }
 
     // DISCARD reverts draft changes; reject it when that would revert a change made (by application code)
-    // to a PatchReadOnly() member.
+    // to a PatchReadOnly() member. A computed field is recalculated after the discard instead.
     private static void EnsureDiscardKeepsPatchReadOnly(KVNode root, string discardPath, KVPatchOperation operation)
     {
         var overlay = root.Model.Overlay;
@@ -181,7 +182,7 @@ internal static class KVPatchOperationRegistry
     {
         foreach (var fieldDefinition in node.Definition.Fields)
         {
-            if (fieldDefinition.IsPatchReadOnly)
+            if (fieldDefinition.IsPatchReadOnly && !fieldDefinition.IsComputed)
                 yield return KVPath.Combine(node.Model.DataPath, fieldDefinition.SubSegmentPath);
         }
     }

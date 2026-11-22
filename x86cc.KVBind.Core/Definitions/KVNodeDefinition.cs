@@ -21,6 +21,8 @@ public class KVNodeDefinition : KVDefinition
 
     private string[]? inheritedPrefixes;
 
+    private bool? containsComputed;
+
     // Schema migrations registered against the root definition. Only the root populates these;
     // nested/group definitions leave them empty. See KVMigrator.
     public List<KVMigration> Migrations { get; } = new();
@@ -87,6 +89,10 @@ public class KVNodeDefinition : KVDefinition
     }
 
     internal List<KVChangeReactionDescriptor> ChangeReactions { get; } = new();
+
+    // True when a Computed() field is declared anywhere beneath this definition. Read at runtime only, once
+    // the definition is built.
+    internal bool ContainsComputed => this.containsComputed ??= KVDefinitionPaths.ContainsComputed(this);
 
     // Custom patch operations declared on this node with Operation(...): a patch addressed to the node
     // (root "/", a field group, a collection item, an initialized nested node) invokes the mapped method.

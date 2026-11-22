@@ -81,6 +81,7 @@ public static class KVSchemaMapper
                 IsNullable = !field.ValueType.IsValueType || Nullable.GetUnderlyingType(field.ValueType) is not null,
                 IsRequired = field.IsRequired,
                 IsReadOnly = field.IsPatchReadOnly,
+                IsComputed = field.IsComputed,
                 IsInherited = field.IsInherited,
                 HasDefault = field.HasDefault,
                 MinLength = field.MinLength,
