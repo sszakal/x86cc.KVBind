@@ -11,9 +11,9 @@ namespace x86cc.KVBind.UnitTests.Core.Migrations;
 public class DraftMigrationStructureTests
 {
     private static readonly KVMigration RenameOccupant =
-        KVMigration.Define(2, m => m.RenameNode(KVTarget.Root.Seg("Kennels").AnyItem().Seg("Occupant"), "Pet"));
+        KVMigration.Define("v2", m => m.RenameNode(KVTarget.Root.Seg("Kennels").AnyItem().Seg("Occupant"), "Pet"));
 
-    private static readonly KVMigration CatsBecomeDogs = KVMigration.Define(2, m => m.ReplaceNestedType(
+    private static readonly KVMigration CatsBecomeDogs = KVMigration.Define("v2", m => m.ReplaceNestedType(
         KVTarget.Root.Seg("Kennels").AnyItem().Seg("Occupant").OfType(Cat),
         toType: Dog,
         reshape: r => r.Drop("Whiskers").Set("Breed", _ => "unknown")));
@@ -72,7 +72,7 @@ public class DraftMigrationStructureTests
     [Fact]
     public void Items_added_on_both_sides_are_all_kept_and_all_migrated()
     {
-        var backfillSize = KVMigration.Define(2, m => m.Backfill(KVTarget.Root.Seg("Kennels").AnyItem().Seg("Size"), _ => "M"));
+        var backfillSize = KVMigration.Define("v2", m => m.Backfill(KVTarget.Root.Seg("Kennels").AnyItem().Seg("Size"), _ => "M"));
         var committed = ShelterV1();
         var draft = KVOverlay.Create(committed.Clone(), "bob");
         AddItem("k4", ["k1", "k2", "k4"])(draft);
@@ -91,7 +91,7 @@ public class DraftMigrationStructureTests
     [Fact]
     public void The_drafts_order_survives_a_renamed_collection()
     {
-        var renameKennels = KVMigration.Define(2, m => m.RenameSegment("Kennels", "Cages"));
+        var renameKennels = KVMigration.Define("v2", m => m.RenameSegment("Kennels", "Cages"));
         var committed = ShelterV1();
         var draft = KVOverlay.Create(committed.Clone(), "bob");
         draft.Set("Kennels/$items", KVValue.FromObject(new[] { "k2", "k1" })); // MOVE
@@ -111,7 +111,7 @@ public class DraftMigrationStructureTests
     [Fact]
     public void The_committed_order_wins_when_another_user_also_changed_the_membership_and_the_loss_is_reported()
     {
-        var renameKennels = KVMigration.Define(2, m => m.RenameSegment("Kennels", "Cages"));
+        var renameKennels = KVMigration.Define("v2", m => m.RenameSegment("Kennels", "Cages"));
         var committed = ShelterV1();
         var draft = KVOverlay.Create(committed.Clone(), "bob");
         draft.Set("Kennels/$items", KVValue.FromObject(new[] { "k2", "k1" })); // MOVE
@@ -147,7 +147,7 @@ public class DraftMigrationStructureTests
     [Fact]
     public void An_item_the_draft_added_lands_in_the_renamed_collection()
     {
-        var renameKennels = KVMigration.Define(2, m => m.RenameSegment("Kennels", "Cages"));
+        var renameKennels = KVMigration.Define("v2", m => m.RenameSegment("Kennels", "Cages"));
         var committed = ShelterV1();
         var draft = KVOverlay.Create(committed.Clone(), "bob");
         AddItem("k4", ["k1", "k2", "k4"])(draft);
@@ -221,7 +221,7 @@ public class DraftMigrationStructureTests
     [Fact]
     public void Both_sides_retyping_the_same_nested_node_is_a_structural_conflict_the_committed_side_wins()
     {
-        var renameContact = KVMigration.Define(2, m => m.RenameSegment("Contact", "ContactInfo"));
+        var renameContact = KVMigration.Define("v2", m => m.RenameSegment("Contact", "ContactInfo"));
         var committed = ShelterV1();
         var draft = KVOverlay.Create(committed.Clone(), "bob");
         Retype(draft, "Kennels/k1/Occupant", "BIRD", ("Name", "Tweety"), ("Wings", 2));
@@ -240,7 +240,7 @@ public class DraftMigrationStructureTests
     [Fact]
     public void Both_sides_retyping_the_same_nested_node_keeps_the_drafts_whole_node_when_the_draft_wins()
     {
-        var renameContact = KVMigration.Define(2, m => m.RenameSegment("Contact", "ContactInfo"));
+        var renameContact = KVMigration.Define("v2", m => m.RenameSegment("Contact", "ContactInfo"));
         var committed = ShelterV1();
         var draft = KVOverlay.Create(committed.Clone(), "bob");
         Retype(draft, "Kennels/k1/Occupant", "BIRD", ("Name", "Tweety"), ("Wings", 2));
@@ -277,8 +277,8 @@ public class DraftMigrationStructureTests
     {
         var migrations = new[]
         {
-            KVMigration.Define(2, m => m.RenameSegment("LegacyFlag", "Legacy/Flag")),
-            KVMigration.Define(3, m => m.Remove(KVTarget.Root.Seg("Legacy"))),
+            KVMigration.Define("v2", m => m.RenameSegment("LegacyFlag", "Legacy/Flag")),
+            KVMigration.Define("v3", m => m.Remove(KVTarget.Root.Seg("Legacy"))),
         };
         var committed = ShelterV1();
         var draft = KVOverlay.Create(committed.Clone(), "bob");
@@ -290,14 +290,14 @@ public class DraftMigrationStructureTests
         var removal = result.RemovedByMigration.Should().ContainSingle().Subject;
         removal.Path.Should().Be("Legacy/Flag");
         removal.Value.Value.Should().Be("mine");
-        removal.Version.Should().Be(3);
+        removal.MigrationId.Should().Be("v3");
         draft.Changes.Should().BeEmpty();
     }
 
     [Fact]
     public void An_edit_an_overwriting_backfill_derives_from_is_kept()
     {
-        var prefixNames = KVMigration.Define(2, m => m.Backfill(
+        var prefixNames = KVMigration.Define("v2", m => m.Backfill(
             KVTarget.Root.Seg("Kennels").AnyItem().Seg("Occupant").Seg("Name"),
             view => "Pet:" + view.Absolute(view.Path),
             overwrite: true));
@@ -316,7 +316,7 @@ public class DraftMigrationStructureTests
     [Fact]
     public void An_edit_an_overwriting_backfill_replaces_with_the_committed_value_is_reported()
     {
-        var resetOwner = KVMigration.Define(2, m => m.Backfill(KVTarget.Root.Seg("Owner"), _ => "Shelter Inc", overwrite: true));
+        var resetOwner = KVMigration.Define("v2", m => m.Backfill(KVTarget.Root.Seg("Owner"), _ => "Shelter Inc", overwrite: true));
         var committed = ShelterV1();
         var draft = KVOverlay.Create(committed.Clone(), "bob");
         draft.Set("Owner", "Bob's");
@@ -334,7 +334,7 @@ public class DraftMigrationStructureTests
     [Fact]
     public void An_edit_a_committed_change_replaced_and_a_migration_then_removed_is_reported_once_as_removed()
     {
-        var removeFlag = KVMigration.Define(2, m => m.Remove(KVTarget.Root.Seg("LegacyFlag")));
+        var removeFlag = KVMigration.Define("v2", m => m.Remove(KVTarget.Root.Seg("LegacyFlag")));
         var committed = ShelterV1();
         var draft = KVOverlay.Create(committed.Clone(), "bob");
         draft.Set("LegacyFlag", "Bob's");
@@ -354,7 +354,7 @@ public class DraftMigrationStructureTests
     [Fact]
     public void A_factory_that_is_not_deterministic_shows_up_as_a_conflict_the_user_never_caused()
     {
-        var stampToken = KVMigration.Define(2, m => m.Backfill(KVTarget.Root.Seg("Token"), _ => Guid.NewGuid().ToString()));
+        var stampToken = KVMigration.Define("v2", m => m.Backfill(KVTarget.Root.Seg("Token"), _ => Guid.NewGuid().ToString()));
         var committed = ShelterV1();
         var draft = KVOverlay.Create(committed.Clone(), "bob");
         var head = Migrated(committed, [stampToken]);
@@ -370,7 +370,7 @@ public class DraftMigrationStructureTests
     public async Task A_factory_reading_prepared_data_gives_the_head_base_and_draft_the_same_value()
     {
         var tokens = new Dictionary<object, string>();
-        var stampToken = KVMigration.Define(2, m => m
+        var stampToken = KVMigration.Define("v2", m => m
             .Prepare((subset, _) =>
             {
                 foreach (var subject in subset)

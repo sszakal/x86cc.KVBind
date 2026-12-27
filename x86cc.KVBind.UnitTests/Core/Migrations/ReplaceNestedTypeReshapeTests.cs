@@ -206,11 +206,11 @@ public class ReplaceNestedTypeReshapeTests
     }
 
     private static void Reshape(KVSnapshot snapshot, Action<KVNodeReshapeBuilder> reshape)
-        => KVMigrator.Migrate(snapshot, new[] { KVMigration.Define(2, m => m.ReplaceNestedType(CatOccupant, Dog, reshape)) });
+        => KVMigrator.Migrate(snapshot, new[] { KVMigration.Define("v2", m => m.ReplaceNestedType(CatOccupant, Dog, reshape)) });
 
     private static KVSnapshot Shelter()
     {
-        var snapshot = new KVSnapshot { SchemaVersion = 1, LastCommitId = Guid.NewGuid() };
+        var snapshot = new KVSnapshot { LastCommitId = Guid.NewGuid() };
         snapshot.Data["Kennels/$items"] = KVValue.FromObject(new[] { "k1" });
         snapshot.Data["Kennels/k1/Occupant/$type"] = Cat;
         snapshot.Data["Kennels/k1/Occupant/Name"] = "Felix";

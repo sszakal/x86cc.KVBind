@@ -74,7 +74,7 @@ var companyName = definition.FindNestedNode("Party")?
 | --- | --- |
 | `OperationNames` | [custom operations](/patching/custom-operations) the node accepts |
 | `IsResettable` | a field group declared `Resettable()` |
-| `CurrentSchemaVersion`, `Migrations` | on the root: the [schema version](/workflows/migrations) |
+| `LastMigration`, `Migrations` | on the root: the id of the newest [migration](/workflows/migrations), and all of them in order |
 | `InheritedPrefixes` | on the root: the paths a child inherits |
 
 ## Example: listing every field

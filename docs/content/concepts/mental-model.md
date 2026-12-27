@@ -32,7 +32,7 @@ flowchart LR
 
 | Type | Git analogy | Role |
 | --- | --- | --- |
-| `KVSnapshot` | the checked-out tree at `HEAD` | Committed projection of canonical path/value data, stamped with `LastCommitId` and `SchemaVersion`. |
+| `KVSnapshot` | the checked-out tree at `HEAD` | Committed projection of canonical path/value data, stamped with `LastCommitId` and `LastMigration`. |
 | `KVOverlay` | uncommitted changes | A user-owned draft over a snapshot. Reads fall through to the snapshot; writes stay in the overlay. |
 | `KVCommit` | a commit | An immutable, replayable changeset with `PreviousCommitId`, user and timestamp. |
 | `KVModelRoot` | — | Binds snapshot and overlay data to a runtime definition. |

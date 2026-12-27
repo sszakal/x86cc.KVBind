@@ -30,10 +30,10 @@ public class MigrationScenarioTests
     {
         var s = ShelterV1();
 
-        KVMigrator.Migrate(s, new[] { KVMigration.Define(2, m => m.Remove(KVTarget.Root.Seg("LegacyFlag"))) });
+        KVMigrator.Migrate(s, new[] { KVMigration.Define("v2", m => m.Remove(KVTarget.Root.Seg("LegacyFlag"))) });
 
         s.Data.Should().NotContainKey("LegacyFlag");
-        s.SchemaVersion.Should().Be(2);
+        s.LastMigration.Should().Be("v2");
     }
 
     // ── Scenario: field added + backfill (a new field with no backfill needs no migration) ────
@@ -42,7 +42,7 @@ public class MigrationScenarioTests
     {
         var s = ShelterV1();
 
-        KVMigrator.Migrate(s, new[] { KVMigration.Define(2, m => m.Backfill(KVTarget.Root.Seg("Region"), _ => "EU")) });
+        KVMigrator.Migrate(s, new[] { KVMigration.Define("v2", m => m.Backfill(KVTarget.Root.Seg("Region"), _ => "EU")) });
 
         V(s, "Region").Should().Be("EU");
     }
@@ -53,7 +53,7 @@ public class MigrationScenarioTests
     {
         var s = ShelterV1();
 
-        KVMigrator.Migrate(s, new[] { KVMigration.Define(2, m => m.RenameSegment("Owner", "Org/Name")) });
+        KVMigrator.Migrate(s, new[] { KVMigration.Define("v2", m => m.RenameSegment("Owner", "Org/Name")) });
 
         s.Data.Should().NotContainKey("Owner");
         V(s, "Org/Name").Should().Be("Acme");
@@ -65,7 +65,7 @@ public class MigrationScenarioTests
     {
         var s = ShelterV1();
 
-        KVMigrator.Migrate(s, new[] { KVMigration.Define(2, m => m.RenameSegment("Contact", "ContactInfo")) });
+        KVMigrator.Migrate(s, new[] { KVMigration.Define("v2", m => m.RenameSegment("Contact", "ContactInfo")) });
 
         s.Data.Should().NotContainKey("Contact/Phone");
         V(s, "ContactInfo/Phone").Should().Be("555-0100");
@@ -77,7 +77,7 @@ public class MigrationScenarioTests
     {
         var s = ShelterV1();
 
-        KVMigrator.Migrate(s, new[] { KVMigration.Define(2, m => m.RenameSegment("Kennels", "Cages")) });
+        KVMigrator.Migrate(s, new[] { KVMigration.Define("v2", m => m.RenameSegment("Kennels", "Cages")) });
 
         s.Data.Keys.Should().NotContain(key => key.StartsWith("Kennels"));
         s.Data.Should().ContainKey("Cages/$items");
@@ -94,7 +94,7 @@ public class MigrationScenarioTests
 
         KVMigrator.Migrate(s, new[]
         {
-            KVMigration.Define(2, m => m.RenameNode(KVTarget.Root.Seg("Kennels").AnyItem().Seg("Occupant"), "Pet")),
+            KVMigration.Define("v2", m => m.RenameNode(KVTarget.Root.Seg("Kennels").AnyItem().Seg("Occupant"), "Pet")),
         });
 
         s.Data.Keys.Should().NotContain(key => key.Contains("/Occupant"));
@@ -111,7 +111,7 @@ public class MigrationScenarioTests
 
         KVMigrator.Migrate(s, new[]
         {
-            KVMigration.Define(2, m => m.Backfill(
+            KVMigration.Define("v2", m => m.Backfill(
                 KVTarget.Root.Seg("Kennels").AnyItem().Seg("Occupant").Seg("Name"),
                 view => "Pet:" + view.Absolute(view.Path),
                 overwrite: true)),
@@ -129,7 +129,7 @@ public class MigrationScenarioTests
 
         KVMigrator.Migrate(s, new[]
         {
-            KVMigration.Define(2, m => m.RenameField(
+            KVMigration.Define("v2", m => m.RenameField(
                 KVTarget.Root.Seg("Kennels").AnyItem().Seg("Occupant").OfType(Cat).Seg("Whiskers"),
                 "WhiskerCount")),
         });
@@ -165,7 +165,7 @@ public class MigrationScenarioTests
                 });
             }));
 
-        builder.Migration(2, m => m.ReplaceNestedType(
+        builder.Migration("v2", m => m.ReplaceNestedType(
             KVTarget.Root.Seg("Kennels").AnyItem().Seg("Occupant").OfType(Cat),
             toType: Dog,
             reshape: r => r
@@ -196,16 +196,16 @@ public class MigrationScenarioTests
         var builder = new KVBindBuilder<ShelterRoot>();
         builder.Collection(x => x.Kennels, collection =>
             collection.Item<KennelItem>(item => item.Field(x => x.Code)));
-        builder.Migration(2, m => m.Remove(KVTarget.Root.Seg("LegacyFlag")));
-        builder.Migration(3, m => m.RenameNode(KVTarget.Root.Seg("Kennels").AnyItem().Seg("Occupant"), "Pet"));
-        builder.Migration(4, m => m.Backfill(KVTarget.Root.Seg("Kennels").AnyItem().Seg("Pet").Seg("Vaccinated"), _ => true));
+        builder.Migration("v2", m => m.Remove(KVTarget.Root.Seg("LegacyFlag")));
+        builder.Migration("v3", m => m.RenameNode(KVTarget.Root.Seg("Kennels").AnyItem().Seg("Occupant"), "Pet"));
+        builder.Migration("v4", m => m.Backfill(KVTarget.Root.Seg("Kennels").AnyItem().Seg("Pet").Seg("Vaccinated"), _ => true));
         var definition = builder.Build();
 
         var s = ShelterV1();
         var commits = KVMigrator.Migrate(s, definition);
 
-        commits.Select(c => c.MigrationToVersion).Should().Equal(2, 3, 4);
-        s.SchemaVersion.Should().Be(4);
+        commits.Select(c => c.MigrationId).Should().Equal("v2", "v3", "v4");
+        s.LastMigration.Should().Be("v4");
         s.Data.Should().NotContainKey("LegacyFlag");
 
         // v4 backfilled onto the v3-renamed path — proves the chain sees each prior migration's output.
@@ -216,7 +216,7 @@ public class MigrationScenarioTests
     // A v1 shelter: kennel k1 holds a Cat, kennel k2 holds a Dog.
     private static KVSnapshot ShelterV1()
     {
-        var snapshot = new KVSnapshot { SchemaVersion = 1, LastCommitId = Guid.NewGuid() };
+        var snapshot = new KVSnapshot { LastCommitId = Guid.NewGuid() };
         snapshot.Data["Owner"] = "Acme";
         snapshot.Data["LegacyFlag"] = "obsolete";
         snapshot.Data["Contact/Phone"] = "555-0100";

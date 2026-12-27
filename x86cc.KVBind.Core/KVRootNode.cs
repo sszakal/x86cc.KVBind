@@ -81,7 +81,7 @@ public abstract class KVRootNode : KVNode
     public TSelf CreateChild<TSelf>()
         where TSelf : KVRootNode, new()
     {
-        var childSnapshot = new KVSnapshot { SchemaVersion = this.Definition.CurrentSchemaVersion };
+        var childSnapshot = new KVSnapshot { LastMigration = this.Definition.LastMigration };
         var overlay = new KVOverlay(childSnapshot, this.Model.Overlay.User);
         overlay.MarkAsChild(); // staged in the draft → lands in the first commit
         return CreateNew<TSelf>(overlay, this.Definition, this.Model.Overlay.Snapshot.Clone());

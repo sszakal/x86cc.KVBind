@@ -11,7 +11,7 @@ namespace x86cc.KVBind.Sample.Api.Underwriting;
 /// </summary>
 public sealed class UnderwritingDefinitionBuilder : IKVModelDefinitionBuilder
 {
-    public const int SchemaVersion = 3;
+    public const string LastMigration = "2026-08-31-application-number";
 
     public static readonly IReadOnlyList<(string Id, string Label)> Industries =
     [
@@ -338,13 +338,16 @@ public sealed class UnderwritingDefinitionBuilder : IKVModelDefinitionBuilder
         builder.Computed(path => path.Collection(x => x.Locations).Any(), x => x.RecalculateTotals);
 
         // ── 1m: migrations from the legacy layout (see UnderwritingModel.LegacySnapshot) ──
-        builder.Migration(1, m => m
+        builder.Migration("2026-03-02-applicant-and-channel", m => m
+            .Description("The insured's name became the applicant's name, and every application got a sales channel.")
             .RenameField(KVTarget.Root.Seg("Basics").Seg("InsuredName"), "ApplicantName")
             .Backfill(KVTarget.Root.Seg("Basics").Seg("Channel"), _ => SalesChannel.Broker));
-        builder.Migration(2, m => m
+        builder.Migration("2026-05-18-individual-to-person", m => m
+            .Description("Insured individuals became persons, with a full name.")
             .ReplaceNestedType(KVTarget.Root.Seg("Insured").OfType("INDIVIDUAL"), "PERSON", reshape => reshape
                 .Rename("Name", "FullName")));
-        builder.Migration(SchemaVersion, m => m
+        builder.Migration(LastMigration, m => m
+            .Description("The legacy reference became the application number, and the legacy score was dropped.")
             .Remove(KVTarget.Root.Seg("LegacyScore"))
             .Backfill(KVTarget.Root.Seg("Basics").Seg("ApplicationNumber"), field =>
                 field.Absolute("LegacyReference") is string legacy ? $"UW-{legacy}" : null)

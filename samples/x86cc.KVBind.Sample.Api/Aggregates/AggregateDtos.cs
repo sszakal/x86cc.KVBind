@@ -8,7 +8,7 @@ public sealed record ModelInfoResponse(
     string Name,
     string Title,
     string? Description,
-    int SchemaVersion,
+    string? LastMigration,
     IReadOnlyList<string> CreateFields,
     IReadOnlyList<string> SummaryFields,
     bool SupportsChildren,
@@ -34,7 +34,7 @@ public sealed record AggregateSummaryResponse(
     Guid? LastCommitId,
     DateTimeOffset Modified,
     string ModifiedBy,
-    int SchemaVersion);
+    string? LastMigration);
 
 public sealed record AggregateSnapshotResponse(
     Guid Id,
@@ -45,7 +45,7 @@ public sealed record AggregateSnapshotResponse(
     IReadOnlyList<string> InheritedPaths,
     Guid? LastCommitId,
     DateTimeOffset? LastCommitTimestamp,
-    int SchemaVersion);
+    string? LastMigration);
 
 public sealed record AggregateDraftResponse(
     Guid DraftId,
@@ -125,7 +125,7 @@ public sealed record ChangeSetResponse(
     DateTimeOffset Timestamp,
     string? Title,
     string? Description,
-    int? MigrationToVersion,
+    string? MigrationId,
     IReadOnlyList<AggregateChangeRow> Changes,
     IReadOnlyList<AggregateEventRecord> Events);
 
@@ -143,4 +143,4 @@ public sealed record ValidateDraftResponse(
 
 public sealed record ValidationErrorResponse(string Path, string DisplayPath, string Code, string Message);
 
-public sealed record MigrationBatchResponse(int Scanned, int Migrated, int Commits, int SchemaVersion);
+public sealed record MigrationBatchResponse(int Scanned, int Migrated, int Commits, string? LastMigration);

@@ -6,7 +6,7 @@ namespace x86cc.KVBind.Core.Migrations;
 /// <summary>What happened to a draft in a draft migration.</summary>
 public enum KVDraftMigrationOutcome
 {
-    /// <summary>The draft's base was already at the head's schema version; nothing changed.</summary>
+    /// <summary>The draft's base was already as migrated as the head; nothing changed.</summary>
     AlreadyCurrent = 0,
 
     /// <summary>The draft's changes were migrated and the draft now sits on the head.</summary>
@@ -20,7 +20,7 @@ public sealed class KVDraftMigrationSubject
 
     public required KVOverlay Draft { get; init; }
 
-    /// <summary>The aggregate's latest snapshot, already migrated to the current schema version.</summary>
+    /// <summary>The aggregate's latest snapshot, already fully migrated.</summary>
     public required KVSnapshot Head { get; init; }
 }
 
@@ -32,11 +32,11 @@ public sealed class KVDraftMigrationResult
 
     public required KVDraftMigrationOutcome Outcome { get; init; }
 
-    /// <summary>The schema version of the draft's base before the migration.</summary>
-    public required int FromVersion { get; init; }
+    /// <summary>The last migration the draft's base had before; null when it had none.</summary>
+    public required string? FromMigration { get; init; }
 
-    /// <summary>The schema version the draft is in now (the head's).</summary>
-    public required int ToVersion { get; init; }
+    /// <summary>The last migration the draft has had now (the head's).</summary>
+    public required string? ToMigration { get; init; }
 
     /// <summary>
     /// The conflicts between the draft and the head (paths in the new layout), each resolved with the
@@ -64,6 +64,6 @@ public sealed class KVDraftChangeRemoval
 
     public required KVValue Value { get; init; }
 
-    /// <summary>The migration (target schema version) that discarded it.</summary>
-    public required int Version { get; init; }
+    /// <summary>The id of the migration that discarded it.</summary>
+    public required string MigrationId { get; init; }
 }

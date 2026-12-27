@@ -9,7 +9,7 @@ export interface ModelInfo {
   name: string;
   title: string;
   description: string | null;
-  schemaVersion: number;
+  lastMigration: string | null;
   createFields: string[];
   summaryFields: string[];
   supportsChildren: boolean;
@@ -23,7 +23,7 @@ export interface AggregateSummary {
   lastCommitId: string | null;
   modified: string;
   modifiedBy: string;
-  schemaVersion: number;
+  lastMigration: string | null;
 }
 
 export interface AggregateSnapshot {
@@ -35,7 +35,7 @@ export interface AggregateSnapshot {
   inheritedPaths: string[];
   lastCommitId: string | null;
   lastCommitTimestamp: string | null;
-  schemaVersion: number;
+  lastMigration: string | null;
 }
 
 export interface ChangeRow { path: string; changeType: string; oldValue: unknown; newValue: unknown; }
@@ -103,12 +103,12 @@ export interface ChangeSet {
   timestamp: string;
   title: string | null;
   description: string | null;
-  migrationToVersion: number | null;
+  migrationId: string | null;
   changes: ChangeRow[];
   events: DomainEvent[];
 }
 
-export interface MigrationBatchResult { scanned: number; migrated: number; commits: number; schemaVersion: number; }
+export interface MigrationBatchResult { scanned: number; migrated: number; commits: number; lastMigration: string | null; }
 
 export const API_ROOT = 'http://localhost:5101/api/models';
 

@@ -1,3 +1,4 @@
+using System;
 using x86cc.KVBind.Core.Model;
 
 namespace x86cc.KVBind.Core.Migrations;
@@ -5,26 +6,35 @@ namespace x86cc.KVBind.Core.Migrations;
 public static class KVSnapshotMigrationExtensions
 {
     /// <summary>
-    /// Mints a new, empty snapshot already stamped at the definition's current schema version — the blessed
-    /// way to create a brand-new aggregate so it is born in the newest layout. Set audit fields on the result.
+    /// Mints a new, empty snapshot that counts as fully migrated — the blessed way to create a brand-new aggregate, so
+    /// it is born in the newest layout. Set audit fields on the result.
     /// </summary>
     public static KVSnapshot NewSnapshot(this KVNodeDefinition definition)
     {
-        System.ArgumentNullException.ThrowIfNull(definition);
-        return new KVSnapshot { SchemaVersion = definition.CurrentSchemaVersion };
+        ArgumentNullException.ThrowIfNull(definition);
+        return new KVSnapshot { LastMigration = definition.LastMigration };
     }
 
     /// <summary>
-    /// Stamps a freshly-created snapshot with the definition's current schema version, so a brand-new
-    /// aggregate is born in the newest layout and is treated as already-migrated. Without this a new snapshot
-    /// defaults to version 0 and would be mistaken for pre-migration legacy data — the migrator would try to
-    /// replay every migration against data that is already in the newest shape.
+    /// Marks a freshly-created snapshot as fully migrated, for data that is already in the newest layout (for example
+    /// imported). Without this every registered migration would run on it.
     /// </summary>
-    public static KVSnapshot StampCurrentSchemaVersion(this KVSnapshot snapshot, KVNodeDefinition definition)
+    public static KVSnapshot MarkAsMigrated(this KVSnapshot snapshot, KVNodeDefinition definition)
     {
-        System.ArgumentNullException.ThrowIfNull(snapshot);
-        System.ArgumentNullException.ThrowIfNull(definition);
-        snapshot.SchemaVersion = definition.CurrentSchemaVersion;
+        ArgumentNullException.ThrowIfNull(snapshot);
+        ArgumentNullException.ThrowIfNull(definition);
+        snapshot.LastMigration = definition.LastMigration;
         return snapshot;
+    }
+
+    /// <summary>
+    /// Whether migrations were registered after the last one the snapshot had. Throws when that one is not registered:
+    /// the data was stored by a newer version of the application, or the migration was removed or renamed.
+    /// </summary>
+    public static bool HasPendingMigrations(this KVSnapshot snapshot, KVNodeDefinition definition)
+    {
+        ArgumentNullException.ThrowIfNull(snapshot);
+        ArgumentNullException.ThrowIfNull(definition);
+        return definition.MigrationList.CountApplied(snapshot.LastMigration) < definition.MigrationList.Count;
     }
 }

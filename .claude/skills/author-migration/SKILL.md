@@ -1,6 +1,6 @@
 ---
 name: author-migration
-description: Guide for writing KVBind schema migrations with KVTarget selectors, backfill/remove/rename/replace operations, version stamping, and batch prepare. Use when persisted data must transform as the schema evolves.
+description: Guide for writing KVBind schema migrations with KVTarget selectors, backfill/remove/rename/replace operations, migration ids, and batch prepare. Use when persisted data must transform as the schema evolves.
 ---
 
 # Authoring a schema migration
@@ -9,19 +9,19 @@ KVBind stores values by canonical path, so **additive** changes (new optional fi
 
 Each migration becomes a replayable `KVCommit`, so a snapshot stays reconstructible from its commit chain.
 
-## Register against a schema version
+## Register with an id, always at the end
 
 ```csharp
-builder.Migration(2, m => m
+builder.Migration("2026-02-10-status", m => m
     .Backfill(KVTarget.Root.Seg("Status"), _ => "draft")
     .Remove(KVTarget.Root.Seg("LegacyCode")));
 
-builder.Migration(3, m => m
+builder.Migration("2026-03-24-general-to-header", m => m
     .RenameSegment("General", "Header")
     .RenameField(KVTarget.Root.Seg("LineItems").AnyItem().Seg("Description"), "Details"));
 ```
 
-Only migrations newer than a snapshot's `SchemaVersion` run; each runs as its own commit; applied migrations never re-run (O(1) up-to-date check).
+Migrations run in the order they are registered; ids are never compared. A snapshot stores only the id of the last one it had (`LastMigration`), and everything registered after it runs, each as its own commit. So always add new migrations at the end, and never reorder, rename or remove one that has run. Add a `.Description(...)`: it becomes the description of the migration commit.
 
 ## KVTarget — structural selector, not regex
 
@@ -39,7 +39,7 @@ m.RenameNode(KVTarget.Root.Seg("Party"), "Counterparty");              // carrie
 Flip the `$type`, reshape fields, seed new from old. Reshape ops run in the order written and see earlier ops; value factories (`view.Sibling(...)`) still read pre-migration data:
 
 ```csharp
-builder.Migration(4, m => m.ReplaceNestedType(
+builder.Migration("2026-04-15-person-to-company", m => m.ReplaceNestedType(
     KVTarget.Root.Seg("Party").OfType("PERSON"),
     toType: "COMPANY",
     reshape: r => r
@@ -67,7 +67,7 @@ Batch: `KVMigrator.RebaseDraftsAsync(subjects, definition)` runs each prepare on
 
 ## Two correctness traps
 
-1. **Stamp new aggregates.** Mint via `definition.NewSnapshot()` so it is born at `CurrentSchemaVersion`. A raw `new KVSnapshot()` defaults to version `0` and gets needlessly re-migrated as if it were legacy data.
+1. **Stamp new aggregates.** Mint via `definition.NewSnapshot()` so it counts as fully migrated. A raw `new KVSnapshot()` has no `LastMigration` and gets every migration as if it were legacy data.
 2. **Batch prepare for external lookups.** For large data sets use `KVMigrator.MigrateBatchAsync` with a `.Prepare(...)` phase — it fetches external data once per batch over only the subset still needing migration, instead of per aggregate. Already-current subjects produce no commits and trigger no prepare, so re-running a partial batch is a no-op.
 
 ## Always

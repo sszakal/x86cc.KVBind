@@ -14,7 +14,7 @@ internal static class DraftMigrationFixture
     // A v1 shelter: kennel k1 holds a Cat, kennel k2 holds a Dog.
     public static KVSnapshot ShelterV1()
     {
-        var snapshot = new KVSnapshot { SchemaVersion = 1, LastCommitId = Guid.NewGuid() };
+        var snapshot = new KVSnapshot { LastCommitId = Guid.NewGuid() };
         snapshot.Data["Owner"] = "Acme";
         snapshot.Data["LegacyFlag"] = "obsolete";
         snapshot.Data["Contact/Phone"] = "555-0100";

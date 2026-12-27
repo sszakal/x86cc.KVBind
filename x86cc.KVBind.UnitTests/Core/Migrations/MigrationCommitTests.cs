@@ -13,12 +13,12 @@ public class MigrationCommitTests
     [InlineData(false, true)]
     public void RemovingASubtree_AlsoRemovesWhatEarlierStepsWroteIntoIt(bool removeLast, bool expectRenamed)
     {
-        var snapshot = new KVSnapshot { SchemaVersion = 1, LastCommitId = Guid.NewGuid() };
+        var snapshot = new KVSnapshot { LastCommitId = Guid.NewGuid() };
         snapshot.Data["Title"] = "kept";
         snapshot.Data["Contact/Phone"] = "555";
         var before = snapshot.Clone();
         var contact = KVTarget.Root.Seg("Contact");
-        var migration = KVMigration.Define(2, steps =>
+        var migration = KVMigration.Define("v2", steps =>
         {
             if (!removeLast) steps.Remove(contact);
             steps.RenameField(KVTarget.Root.Seg("Contact").Seg("Phone"), "Mobile");
@@ -40,17 +40,17 @@ public class MigrationCommitTests
     [Fact]
     public async Task Batch_runs_prepare_once_over_only_the_subset_that_needs_each_migration()
     {
-        // A is behind at v1; B is already at v2; C is fully current at v3.
-        var a = new KVMigrationSubject { Key = "A", Snapshot = new KVSnapshot { SchemaVersion = 1 } };
-        var b = new KVMigrationSubject { Key = "B", Snapshot = new KVSnapshot { SchemaVersion = 2 } };
-        var c = new KVMigrationSubject { Key = "C", Snapshot = new KVSnapshot { SchemaVersion = 3 } };
+        // A had no migration yet, B had v2, C had both.
+        var a = new KVMigrationSubject { Key = "A", Snapshot = new KVSnapshot() };
+        var b = new KVMigrationSubject { Key = "B", Snapshot = new KVSnapshot { LastMigration = "v2" } };
+        var c = new KVMigrationSubject { Key = "C", Snapshot = new KVSnapshot { LastMigration = "v3" } };
 
         var prepareV2Subsets = new List<string[]>();
         var prepareV3Subsets = new List<string[]>();
 
         var migrations = new[]
         {
-            KVMigration.Define(2, m => m
+            KVMigration.Define("v2", m => m
 
                 // Batch-fetch a per-aggregate amount, then map it into each aggregate.
                 .Prepare((subset, _) =>
@@ -62,7 +62,7 @@ public class MigrationCommitTests
                 .Backfill(
                     KVTarget.Root.Seg("Amount"),
                     view => view.Context.PreparedAs<Dictionary<string, object?>>()[view.Context.KeyAs<string>()])),
-            KVMigration.Define(3, m => m
+            KVMigration.Define("v3", m => m
                 .Prepare((subset, _) =>
                 {
                     prepareV3Subsets.Add(subset.Select(s => (string)s.Key).ToArray());
@@ -78,17 +78,17 @@ public class MigrationCommitTests
         prepareV3Subsets.Should().ContainSingle().Which.Should().BeEquivalentTo(new[] { "A", "B" });
 
         // Commit counts per aggregate: A -> [2,3], B -> [3], C -> none.
-        Commits(results, "A").Select(x => x.MigrationToVersion).Should().Equal(2, 3);
-        Commits(results, "B").Select(x => x.MigrationToVersion).Should().Equal(3);
+        Commits(results, "A").Select(x => x.MigrationId).Should().Equal("v2", "v3");
+        Commits(results, "B").Select(x => x.MigrationId).Should().Equal("v3");
         Commits(results, "C").Should().BeEmpty();
 
         // Snapshots advanced in place; prepared data was mapped per aggregate.
-        a.Snapshot.SchemaVersion.Should().Be(3);
+        a.Snapshot.LastMigration.Should().Be("v3");
         a.Snapshot.Data["Amount"].Value.Should().Be("A-amount");
         a.Snapshot.Data["Reviewed"].Value.Should().Be(true);
-        b.Snapshot.SchemaVersion.Should().Be(3);
+        b.Snapshot.LastMigration.Should().Be("v3");
         b.Snapshot.Data.Should().NotContainKey("Amount"); // B skipped migration 2
-        c.Snapshot.SchemaVersion.Should().Be(3);
+        c.Snapshot.LastMigration.Should().Be("v3");
 
         static IReadOnlyList<KVCommit> Commits(IReadOnlyList<KVMigrationResult> results, string key)
             => results.Single(r => (string)r.Key == key).Commits;
@@ -99,44 +99,44 @@ public class MigrationCommitTests
     {
         var builder = new KVBindBuilder<MigrationRootNode>();
         builder.Field(x => x.Title);
-        builder.Migration(2, m => m.Backfill(KVTarget.Root.Seg("Status"), _ => "draft"));
-        builder.Migration(3, m => m.Remove(KVTarget.Root.Seg("Legacy")));
+        builder.Migration("v2", m => m.Backfill(KVTarget.Root.Seg("Status"), _ => "draft"));
+        builder.Migration("v3", m => m.Remove(KVTarget.Root.Seg("Legacy")));
         var definition = builder.Build();
 
         definition.Migrations.Should().HaveCount(2);
-        definition.CurrentSchemaVersion.Should().Be(3);
+        definition.LastMigration.Should().Be("v3");
 
-        var snapshot = new KVSnapshot { SchemaVersion = 1 };
+        var snapshot = new KVSnapshot();
         snapshot.Data["Legacy"] = "x";
 
         var commits = KVMigrator.BuildCommits(snapshot, definition);
 
-        commits.Select(commit => commit.MigrationToVersion).Should().Equal(2, 3);
+        commits.Select(commit => commit.MigrationId).Should().Equal("v2", "v3");
     }
 
     [Fact]
-    public void Builder_rejects_duplicate_migration_versions()
+    public void Builder_rejects_the_same_id_twice()
     {
         var builder = new KVBindBuilder<MigrationRootNode>();
-        builder.Migration(2, _ => { });
+        builder.Migration("v2", _ => { });
 
-        var act = () => builder.Migration(2, _ => { });
+        var act = () => builder.Migration("v2", _ => { });
 
-        act.Should().Throw<InvalidOperationException>().WithMessage("A migration to version 2 is already declared.");
+        act.Should().Throw<InvalidOperationException>().WithMessage("A migration with the id 'v2' is already registered.");
     }
 
     [Fact]
-    public void New_aggregate_stamped_at_current_version_runs_no_migrations()
+    public void A_new_aggregate_counts_as_migrated()
     {
         var builder = new KVBindBuilder<MigrationRootNode>();
         builder.Field(x => x.Title);
-        builder.Migration(2, m => m.Backfill(KVTarget.Root.Seg("A"), _ => "a"));
-        builder.Migration(3, m => m.Backfill(KVTarget.Root.Seg("B"), _ => "b"));
+        builder.Migration("v2", m => m.Backfill(KVTarget.Root.Seg("A"), _ => "a"));
+        builder.Migration("v3", m => m.Backfill(KVTarget.Root.Seg("B"), _ => "b"));
         var definition = builder.Build();
 
-        // A brand-new aggregate, minted via the definition factory, is born stamped at the current version.
+        // A brand-new aggregate, minted via the definition factory, counts as fully migrated.
         var fresh = definition.NewSnapshot();
-        fresh.SchemaVersion.Should().Be(3);
+        fresh.LastMigration.Should().Be("v3");
 
         // It is already current → no migration commits, and the backfills never touch its data.
         KVMigrator.BuildCommits(fresh, definition).Should().BeEmpty();
@@ -144,56 +144,161 @@ public class MigrationCommitTests
         fresh.Data.Should().NotContainKey("A");
         fresh.Data.Should().NotContainKey("B");
 
-        // Contrast / footgun: an unstamped snapshot defaults to version 0 and is mistaken for legacy data,
-        // so every migration would replay against it. This is exactly what stamping prevents.
+        // Contrast / footgun: any other new snapshot is taken for data from before the first migration, so every
+        // migration would run on it.
         var unstamped = new KVSnapshot();
         KVMigrator.BuildCommits(unstamped, definition)
-            .Select(commit => commit.MigrationToVersion).Should().Equal(2, 3);
+            .Select(commit => commit.MigrationId).Should().Equal("v2", "v3");
     }
 
     [Fact]
-    public void Stamping_an_existing_snapshot_sets_current_version_and_keeps_its_data()
+    public void Marking_an_existing_snapshot_as_migrated_keeps_its_data()
     {
         var builder = new KVBindBuilder<MigrationRootNode>();
         builder.Field(x => x.Title);
-        builder.Migration(2, m => m.Backfill(KVTarget.Root.Seg("A"), _ => "a"));
-        builder.Migration(3, m => m.Backfill(KVTarget.Root.Seg("B"), _ => "b"));
+        builder.Migration("v2", m => m.Backfill(KVTarget.Root.Seg("A"), _ => "a"));
+        builder.Migration("v3", m => m.Backfill(KVTarget.Root.Seg("B"), _ => "b"));
         var definition = builder.Build();
         var snapshot = new KVSnapshot();
         snapshot.Data["Title"] = "kept";
 
-        var stamped = snapshot.StampCurrentSchemaVersion(definition);
+        var stamped = snapshot.MarkAsMigrated(definition);
 
         stamped.Should().BeSameAs(snapshot);
-        stamped.SchemaVersion.Should().Be(3);
+        stamped.LastMigration.Should().Be("v3");
         stamped.Data.Should().ContainKey("Title");
         KVMigrator.BuildCommits(stamped, definition).Should().BeEmpty();
     }
 
     [Fact]
-    public void Stamping_with_no_migrations_sets_version_zero()
+    public void Marking_as_migrated_without_migrations_leaves_none()
     {
         var builder = new KVBindBuilder<MigrationRootNode>();
         builder.Field(x => x.Title);
         var definition = builder.Build();
 
-        var stamped = new KVSnapshot { SchemaVersion = 5 }.StampCurrentSchemaVersion(definition);
+        var stamped = new KVSnapshot { LastMigration = "v5" }.MarkAsMigrated(definition);
 
-        stamped.SchemaVersion.Should().Be(0);
+        stamped.LastMigration.Should().BeNull();
     }
 
     [Fact]
-    public void Stamping_rejects_null_arguments()
+    public void Marking_as_migrated_rejects_null_arguments()
     {
         var builder = new KVBindBuilder<MigrationRootNode>();
         builder.Field(x => x.Title);
         var definition = builder.Build();
 
-        var nullSnapshot = () => ((KVSnapshot)null!).StampCurrentSchemaVersion(definition);
-        var nullDefinition = () => new KVSnapshot().StampCurrentSchemaVersion(null!);
+        var nullSnapshot = () => ((KVSnapshot)null!).MarkAsMigrated(definition);
+        var nullDefinition = () => new KVSnapshot().MarkAsMigrated(null!);
 
         nullSnapshot.Should().Throw<ArgumentNullException>().Which.ParamName.Should().Be("snapshot");
         nullDefinition.Should().Throw<ArgumentNullException>().Which.ParamName.Should().Be("definition");
+    }
+
+    // Only the order of registration counts; the ids would sort the other way round.
+    [Fact]
+    public void Migrations_run_in_the_order_they_are_registered_whatever_their_ids()
+    {
+        KVMigration[] migrations =
+        [
+            KVMigration.Define("zebra", m => m.Backfill(KVTarget.Root.Seg("Trace"), _ => "1")),
+            KVMigration.Define("10", m => m.Backfill(KVTarget.Root.Seg("Trace"), view => view.Absolute("Trace") + "2", overwrite: true)),
+            KVMigration.Define("9 with spaces/and-slash", m => m.Backfill(KVTarget.Root.Seg("Trace"), view => view.Absolute("Trace") + "3", overwrite: true)),
+        ];
+        var all = new KVSnapshot();
+        var hadFirst = new KVSnapshot { LastMigration = "zebra" };
+
+        KVMigrator.Migrate(all, migrations).Select(commit => commit.MigrationId).Should().Equal("zebra", "10", "9 with spaces/and-slash");
+        KVMigrator.Migrate(hadFirst, migrations).Select(commit => commit.MigrationId).Should().Equal("10", "9 with spaces/and-slash");
+
+        all.Data["Trace"].Value.Should().Be("123");
+        hadFirst.LastMigration.Should().Be("9 with spaces/and-slash");
+        KVMigrator.Migrate(all, migrations).Should().BeEmpty("nothing is registered after the last one it had");
+    }
+
+    // Two teams release in turn: whoever comes second registers at the end, and the data that had the first gets it.
+    [Fact]
+    public void A_migration_added_at_the_end_runs_on_data_that_had_all_the_others()
+    {
+        KVMigration[] released = [KVMigration.Define("b", m => m.Backfill(KVTarget.Root.Seg("B"), _ => "b"))];
+        var snapshot = new KVSnapshot();
+        KVMigrator.Migrate(snapshot, released);
+
+        var commits = KVMigrator.Migrate(snapshot, [.. released, KVMigration.Define("a", m => m.Backfill(KVTarget.Root.Seg("A"), _ => "a"))]);
+
+        commits.Select(commit => commit.MigrationId).Should().Equal("a");
+        snapshot.Data.Keys.Should().BeEquivalentTo("A", "B");
+    }
+
+    [Fact]
+    public async Task Data_whose_last_migration_is_not_registered_is_refused_and_left_alone()
+    {
+        var builder = new KVBindBuilder<MigrationRootNode>();
+        builder.Field(x => x.Title);
+        builder.Migration("known", m => m.Remove(KVTarget.Root.Seg("Title")));
+        var definition = builder.Build();
+        var newer = new KVSnapshot { LastMigration = "from-a-newer-release" };
+        newer.Data["Title"] = "kept";
+
+        foreach (var act in new Action[]
+                 {
+                     () => KVMigrator.Migrate(newer, definition),
+                     () => KVMigrator.Migrate(newer, []),
+                     () => newer.HasPendingMigrations(definition),
+                     () => KVMigrator.RebaseDraft(KVOverlay.Create(newer.Clone(), "bob"), definition.NewSnapshot(), definition),
+                 })
+        {
+            act.Should().Throw<InvalidOperationException>().WithMessage("*'from-a-newer-release'*not registered*");
+        }
+
+        var batch = () => KVMigrator.MigrateBatchAsync([new KVMigrationSubject { Key = "x", Snapshot = newer }], definition);
+        await batch.Should().ThrowAsync<InvalidOperationException>().WithMessage("*not registered*");
+        newer.Data["Title"].Value.Should().Be("kept");
+    }
+
+    [Fact]
+    public void The_same_id_twice_in_a_list_is_rejected_instead_of_skipping_the_second()
+    {
+        KVMigration[] migrations = [KVMigration.Define("same", _ => { }), KVMigration.Define("same", _ => { })];
+
+        var act = () => KVMigrator.Migrate(new KVSnapshot(), migrations);
+
+        act.Should().Throw<InvalidOperationException>().WithMessage("*'same' is already registered*");
+        FluentActions.Invoking(() => KVMigration.Define(" ", _ => { })).Should().Throw<ArgumentException>();
+    }
+
+    [Fact]
+    public void HasPendingMigrations_tells_what_migrating_would_do()
+    {
+        var builder = new KVBindBuilder<MigrationRootNode>();
+        builder.Field(x => x.Title);
+        builder.Migration("first", _ => { });
+        builder.Migration("second", _ => { });
+        var definition = builder.Build();
+
+        new KVSnapshot().HasPendingMigrations(definition).Should().BeTrue();
+        new KVSnapshot { LastMigration = "first" }.HasPendingMigrations(definition).Should().BeTrue();
+        new KVSnapshot { LastMigration = "second" }.HasPendingMigrations(definition).Should().BeFalse();
+        definition.NewSnapshot().HasPendingMigrations(definition).Should().BeFalse();
+    }
+
+    [Fact]
+    public void A_migration_commit_says_what_it_did()
+    {
+        var snapshot = new KVSnapshot();
+
+        KVMigration[] migrations =
+        [
+            KVMigration.Define("2026-12-27-rename-applicant", m => m.Description("InsuredName became ApplicantName.")),
+            KVMigration.Define("no-description", _ => { }),
+        ];
+
+        var commits = KVMigrator.Migrate(snapshot, migrations);
+
+        commits.Select(commit => commit.Title).Should().Equal("Migration: 2026-12-27-rename-applicant", "Migration: no-description");
+        commits.Select(commit => commit.Description).Should().Equal("InsuredName became ApplicantName.", null);
+        snapshot.LastMigration.Should().Be("no-description");
     }
 
     [Fact]
@@ -202,23 +307,23 @@ public class MigrationCommitTests
         var builder = new KVBindBuilder<MigrationRootNode>();
 
         // An already-applied migration whose step would throw if it were ever executed again.
-        builder.Migration(2, m => m.Backfill(
+        builder.Migration("v2", m => m.Backfill(
             KVTarget.Root.Seg("X"),
             _ => throw new InvalidOperationException("applied migration must not run")));
-        builder.Migration(3, m => m.Backfill(KVTarget.Root.Seg("Y"), _ => "y"));
+        builder.Migration("v3", m => m.Backfill(KVTarget.Root.Seg("Y"), _ => "y"));
         var definition = builder.Build();
 
         // Snapshot already at the newest version: the fast path returns empty and never touches the list.
-        var current = new KVSnapshot { SchemaVersion = 3 };
+        var current = new KVSnapshot { LastMigration = "v3" };
         KVMigrator.BuildCommits(current, definition).Should().BeEmpty();
 
         // Snapshot one behind: only the v3 tail runs; the applied v2 step is never invoked (no throw).
-        var behind = new KVSnapshot { SchemaVersion = 2 };
+        var behind = new KVSnapshot { LastMigration = "v2" };
         var commits = KVMigrator.Migrate(behind, definition);
 
-        commits.Select(commit => commit.MigrationToVersion).Should().Equal(3);
+        commits.Select(commit => commit.MigrationId).Should().Equal("v3");
         behind.Data["Y"].Value.Should().Be("y");
-        behind.SchemaVersion.Should().Be(3);
+        behind.LastMigration.Should().Be("v3");
     }
 
     [Fact]
@@ -228,13 +333,13 @@ public class MigrationCommitTests
 
         var migrations = new[]
         {
-            KVMigration.Define(2, m => m
+            KVMigration.Define("v2", m => m
 
                 // Rename Category -> DamageCategory, but ONLY for DamagedItem-typed items (not VehicleItem).
                 .RenameField(
                     KVTarget.Root.Seg("DamagedItems").AnyItem(ofType: "DamagedItem").Seg("Category"),
                     "DamageCategory")),
-            KVMigration.Define(3, m => m
+            KVMigration.Define("v3", m => m
 
                 // A removed field, a backfilled new field, and a nested-node-subtype field rename.
                 .Remove(KVTarget.Root.Seg("DamagedItems").AnyItem().Seg("LegacyNote"))
@@ -245,21 +350,21 @@ public class MigrationCommitTests
         var commits = KVMigrator.BuildCommits(snapshot, migrations);
 
         commits.Should().HaveCount(2);
-        commits[0].MigrationToVersion.Should().Be(2);
-        commits[1].MigrationToVersion.Should().Be(3);
+        commits[0].MigrationId.Should().Be("v2");
+        commits[1].MigrationId.Should().Be("v3");
 
         // Chained: the second continues the first.
         commits[1].PreviousCommitId.Should().Be(commits[0].CommitId);
         commits[0].PreviousCommitId.Should().Be(snapshot.LastCommitId);
 
         // Source snapshot is untouched until we apply.
-        snapshot.SchemaVersion.Should().Be(1);
+        snapshot.LastMigration.Should().BeNull();
 
         // Apply and check the resulting v3 shape.
         foreach (var commit in commits)
             snapshot.Apply(commit);
 
-        snapshot.SchemaVersion.Should().Be(3);
+        snapshot.LastMigration.Should().Be("v3");
 
         // Polymorphic leaf rename hit only the DamagedItem-typed item.
         snapshot.Data.Should().ContainKey("DamagedItems/g1/DamageCategory");
@@ -280,7 +385,7 @@ public class MigrationCommitTests
     {
         var snapshot = V1Snapshot();
 
-        var migration = KVMigration.Define(2, m => m.RenameSegment("DamagedItems", "Damages"));
+        var migration = KVMigration.Define("v2", m => m.RenameSegment("DamagedItems", "Damages"));
 
         KVMigrator.Migrate(snapshot, new[] { migration });
 
@@ -291,45 +396,46 @@ public class MigrationCommitTests
     }
 
     [Fact]
-    public void A_noop_backfill_still_produces_a_commit_that_bumps_the_version()
+    public void A_noop_backfill_still_produces_a_commit_so_it_counts_as_done()
     {
         var snapshot = V1Snapshot();
 
-        // Status is already "draft" and we don't overwrite, so the delta is empty — but the version must move.
-        var migration = KVMigration.Define(2, m => m
+        // Status is already "draft" and we don't overwrite, so the delta is empty — but it must not run again.
+        var migration = KVMigration.Define("v2", m => m
             .Backfill(KVTarget.Root.Seg("Status"), _ => "draft"));
 
         var commits = KVMigrator.BuildCommits(snapshot, new[] { migration });
 
         commits.Should().HaveCount(1);
         commits[0].Changes.Should().BeEmpty();
-        commits[0].MigrationToVersion.Should().Be(2);
+        commits[0].MigrationId.Should().Be("v2");
 
         snapshot.Apply(commits[0]);
-        snapshot.SchemaVersion.Should().Be(2);
+        snapshot.LastMigration.Should().Be("v2");
     }
 
     [Fact]
     public void Already_applied_migrations_are_skipped()
     {
-        var snapshot = V1Snapshot(); // SchemaVersion = 1
+        var snapshot = V1Snapshot();
+        snapshot.LastMigration = "v1";
 
         var migrations = new[]
         {
-            KVMigration.Define(1, m => m.Remove(KVTarget.Root.Seg("ClaimNumber"))), // already applied
-            KVMigration.Define(2, m => m.Backfill(KVTarget.Root.Seg("Priority"), _ => "medium")),
+            KVMigration.Define("v1", m => m.Remove(KVTarget.Root.Seg("ClaimNumber"))), // already applied
+            KVMigration.Define("v2", m => m.Backfill(KVTarget.Root.Seg("Priority"), _ => "medium")),
         };
 
         var commits = KVMigrator.BuildCommits(snapshot, migrations);
 
         commits.Should().HaveCount(1);
-        commits[0].MigrationToVersion.Should().Be(2);
+        commits[0].MigrationId.Should().Be("v2");
     }
 
     // A v1-shaped claim: a polymorphic damaged-items collection and a polymorphic Claimant nested node.
     private static KVSnapshot V1Snapshot()
     {
-        var snapshot = new KVSnapshot { SchemaVersion = 1, LastCommitId = Guid.NewGuid() };
+        var snapshot = new KVSnapshot { LastCommitId = Guid.NewGuid() };
         snapshot.Data["ClaimNumber"] = "C-1";
         snapshot.Data["Status"] = "draft";
         snapshot.Data["DamagedItems/$items"] = KVValue.FromObject(new[] { "g1", "g2" });

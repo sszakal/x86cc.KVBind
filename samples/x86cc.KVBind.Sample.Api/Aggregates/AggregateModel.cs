@@ -32,7 +32,7 @@ public interface IAggregateModel
     bool SupportsChildren { get; }
 
     /// <summary>
-    /// Builds a snapshot in an old stored layout (an older schema version), so the sample can show its
+    /// Builds a snapshot in an old stored layout (from before its migrations), so the sample can show its
     /// migrations running; null when the model has no migrations to demonstrate.
     /// </summary>
     Func<string, KVSnapshot>? LegacySnapshot { get; }

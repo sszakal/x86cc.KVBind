@@ -27,7 +27,7 @@ import { ModelApiService, ModelInfo, errorText } from './model-api.service';
               <span class="rounded bg-gray-100 px-1.5 py-0.5 font-mono text-[11px] text-gray-500 dark:bg-gray-800">{{ model.name }}</span>
             </div>
             <p class="mt-2 text-sm text-gray-500">{{ model.description }}</p>
-            <p class="mt-3 text-xs text-gray-400">schema v{{ model.schemaVersion }}@if (model.supportsChildren) { · parent/child }</p>
+            <p class="mt-3 text-xs text-gray-400">{{ model.lastMigration ? 'last migration ' + model.lastMigration : 'no migrations' }}@if (model.supportsChildren) { · parent/child }</p>
           </a>
         }
       </div>

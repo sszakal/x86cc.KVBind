@@ -71,7 +71,7 @@ public class ComputedTests : KVModelTestBase
             builder.Collection(x => x.Lines, lines => lines.Item<CmpLine>(DefineLine));
             builder.Computed(path => path.Collection(x => x.Lines).Field(x => x.LineTotal), x => x.RecalculateTotal);
             builder.Computed(path => path.Collection(x => x.Lines).Any(), x => x.RecalculateTotal);
-            builder.Migration(1, m => m.Backfill(KVTarget.Root.Seg("Title"), _ => "migrated"));
+            builder.Migration("v1", m => m.Backfill(KVTarget.Root.Seg("Title"), _ => "migrated"));
         });
     }
 

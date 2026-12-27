@@ -55,7 +55,7 @@ public sealed class DraftMigrationScenarioTests(SampleApiFixture fixture)
 
         result!.Commit.Should().NotBeNull();
         var snapshot = result.Commit.Snapshot;
-        snapshot.SchemaVersion.Should().Be(UnderwritingDefinitionBuilder.SchemaVersion);
+        snapshot.LastMigration.Should().Be(UnderwritingDefinitionBuilder.LastMigration);
         snapshot.Data.ToJsonObject()["Insured"]!["FullName"]!.GetValue<string>().Should().Be("Pat Bob");
         snapshot.Data.ToJsonObject()["Basics"]!["ApplicantName"]!.GetValue<string>().Should().Be("Alice Holdings");
     }
@@ -147,6 +147,33 @@ public sealed class DraftMigrationScenarioTests(SampleApiFixture fixture)
         stored.Changes.Keys.Should().NotContain(key => key.StartsWith("Program"));
     }
 
+    // The base is rebuilt from the commits before the migration, so it must count as not having had it yet.
+    [Fact]
+    public async Task ADraftWhoseBaseIsGone_AndPredatesAMigration_IsStillMigrated()
+    {
+        var id = await this.CreateAsync([Set("/Basics/ApplicantName", "Original")]);
+        var bob = await this.OpenAsync(id, "bob");
+        await this.PatchAsync(id, bob, Set("/Basics/ApplicantName", "Bob"));
+        var alice = await this.OpenAsync(id, "alice");
+        await this.PatchAsync(id, alice, Set("/Program/ProgramName", "Contractors 2027"));
+        await this.CommitAsync(id, alice);
+        await this.SimulateDeploymentAsync(id);
+        await fixture.Service().GetSnapshotAsync(this.Underwriting, id, default); // migrates the aggregate
+        await using (var session = fixture.Store.LightweightSession())
+        {
+            session.DeleteWhere<AggregateBaseSnapshotDocument>(kept => kept.AggregateId == id);
+            await session.SaveChangesAsync();
+        }
+
+        var draft = (await fixture.Service().GetDraftAsync(this.Underwriting, id, bob, default))!;
+
+        draft.IsStale.Should().BeFalse("migrating the draft moved it onto the current snapshot");
+        await using var query = fixture.Store.QuerySession();
+        var stored = (await query.LoadAsync<AggregateDraftDocument>(bob))!;
+        stored.Changes["Basics/ApplicantName"].Value.Should().Be("Bob");
+        stored.BaseCommitId.Should().Be((await query.LoadAsync<AggregateSnapshotDocument>(id))!.Snapshot.LastCommitId);
+    }
+
     private static PatchOperationRequest Set(string path, object value) => new("SET", path, JsonSerializer.SerializeToElement(value));
 
     private static PatchOperationRequest Add(string path, string itemId, string typeToken) =>
@@ -184,20 +211,20 @@ public sealed class DraftMigrationScenarioTests(SampleApiFixture fixture)
 
     // The data was written by this build; pretend the newest migration came with a later deployment, so it
     // is still pending for these aggregates and for the snapshots kept as draft bases. Re-running the newest
-    // migration over current data changes nothing but the schema version.
+    // migration over current data changes nothing but the last migration.
     private async Task SimulateDeploymentAsync(params Guid[] ids)
     {
         await using var session = fixture.Store.LightweightSession();
         foreach (var id in ids)
         {
             var document = (await session.LoadAsync<AggregateSnapshotDocument>(id))!;
-            document.Snapshot.SchemaVersion = UnderwritingDefinitionBuilder.SchemaVersion - 1;
+            document.Snapshot.LastMigration = this.Underwriting.Definition.Migrations[^2].Id;
             session.Store(document);
 
             var kept = await session.Query<AggregateBaseSnapshotDocument>().Where(base_ => base_.AggregateId == id).ToListAsync();
             foreach (var keptBase in kept)
             {
-                keptBase.Snapshot.SchemaVersion = UnderwritingDefinitionBuilder.SchemaVersion - 1;
+                keptBase.Snapshot.LastMigration = this.Underwriting.Definition.Migrations[^2].Id;
                 session.Store(keptBase);
             }
         }

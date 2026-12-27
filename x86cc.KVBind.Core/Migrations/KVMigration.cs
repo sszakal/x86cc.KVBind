@@ -6,13 +6,19 @@ using System.Threading.Tasks;
 namespace x86cc.KVBind.Core.Migrations;
 
 /// <summary>
-/// A single schema migration: an ordered set of declarative steps that move data from the previous version
-/// to <see cref="ToVersion"/>. Each migration translates into exactly one migration commit (see
-/// <see cref="KVMigrator"/>).
+/// A single schema migration: an ordered set of declarative steps that move data to a newer layout. Migrations run in
+/// the order they are registered, and each translates into exactly one migration commit (see <see cref="KVMigrator"/>).
 /// </summary>
 public sealed class KVMigration
 {
-    public required int ToVersion { get; init; }
+    /// <summary>
+    /// The permanent name of the migration, in any convention (for example <c>2026-12-27-rename-applicant</c>). It is
+    /// stored with the data, so never change it once the migration has run.
+    /// </summary>
+    public required string Id { get; init; }
+
+    /// <summary>What the migration does, for people reading the history; it becomes the description of its commits.</summary>
+    public string? Description { get; init; }
 
     public required IReadOnlyList<IKVMigrationStep> Steps { get; init; }
 
@@ -24,15 +30,14 @@ public sealed class KVMigration
     /// </summary>
     public Func<IReadOnlyList<KVMigrationSubject>, CancellationToken, Task<object?>>? Prepare { get; init; }
 
-    public static KVMigration Define(int toVersion, Action<KVMigrationBuilder> build)
+    public static KVMigration Define(string id, Action<KVMigrationBuilder> build)
     {
+        ArgumentException.ThrowIfNullOrWhiteSpace(id);
         ArgumentNullException.ThrowIfNull(build);
-        if (toVersion <= 0)
-            throw new ArgumentOutOfRangeException(nameof(toVersion), "Migration target version must be positive.");
 
         var builder = new KVMigrationBuilder();
         build(builder);
-        return new KVMigration { ToVersion = toVersion, Steps = builder.Steps, Prepare = builder.PrepareDelegate };
+        return new KVMigration { Id = id, Description = builder.DescriptionText, Steps = builder.Steps, Prepare = builder.PrepareDelegate };
     }
 }
 
@@ -41,7 +46,17 @@ public sealed class KVMigrationBuilder
 {
     internal List<IKVMigrationStep> Steps { get; } = new();
 
+    internal string? DescriptionText { get; private set; }
+
     internal Func<IReadOnlyList<KVMigrationSubject>, CancellationToken, Task<object?>>? PrepareDelegate { get; private set; }
+
+    /// <summary>What the migration does, for people reading the history (the description of its commits).</summary>
+    public KVMigrationBuilder Description(string description)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(description);
+        this.DescriptionText = description;
+        return this;
+    }
 
     /// <summary>
     /// Declares the async batch phase for this migration: fetch external data for the whole subset in one go

@@ -8,9 +8,9 @@ using x86cc.KVBind.Core.Model;
 namespace x86cc.KVBind.Core.Migrations;
 
 /// <summary>
-/// Turns pending migrations into migration commits. Each migration whose <see cref="KVMigration.ToVersion"/>
-/// is newer than the snapshot's <see cref="KVSnapshot.SchemaVersion"/> produces one commit, in version order,
-/// each chained off the previous (so a later migration sees the earlier one's result).
+/// Turns pending migrations into migration commits. Each migration registered after the snapshot's
+/// <see cref="KVSnapshot.LastMigration"/> produces one commit, in the order of registration, each chained off the
+/// previous (so a later migration sees the earlier one's result).
 /// </summary>
 public static partial class KVMigrator
 {
@@ -21,14 +21,14 @@ public static partial class KVMigrator
     {
         object? Key { get; }
 
-        // The schema version reached so far.
-        int Version { get; }
-
-        // The newest schema version this run may reach.
-        int TargetVersion { get; }
-
         // What the migration's prepare phase is shown for this run.
         KVMigrationSubject PrepareSubject { get; }
+
+        // How many of the migrations the data has had so far.
+        int CountApplied(KVMigrationList migrations);
+
+        // How many of them it should have had in the end.
+        int CountWanted(KVMigrationList migrations);
 
         void Apply(KVMigration migration, KVMigrationContext context);
     }
@@ -37,7 +37,7 @@ public static partial class KVMigrator
     /// Builds the ordered migration commits needed to bring <paramref name="snapshot"/> up to the newest
     /// registered migration. The snapshot is not mutated — apply the returned commits to advance it. A
     /// migration that produces no data change still yields a commit (empty <see cref="KVCommit.Changes"/>)
-    /// so the version advances.
+    /// so that it counts as done.
     /// </summary>
     public static IReadOnlyList<KVCommit> BuildCommits(
         KVSnapshot snapshot,
@@ -49,13 +49,12 @@ public static partial class KVMigrator
         ArgumentNullException.ThrowIfNull(migrations);
 
         // No definition here → no knowledge of inherited members, so nothing is stripped.
-        return BuildCommitsCore(snapshot, Sorted(migrations), inheritedPrefixes: [], user, timestamp);
+        return BuildCommitsCore(snapshot, new KVMigrationList(migrations), inheritedPrefixes: [], user, timestamp);
     }
 
     /// <summary>
-    /// Builds the pending migration commits using the migrations registered on a root definition. Takes an
-    /// O(1) fast path when the snapshot is already current (the migration list is not scanned), and otherwise
-    /// binary-searches to the pending tail — so already-applied migrations add no runtime cost as they grow.
+    /// Builds the pending migration commits using the migrations registered on a root definition. Takes
+    /// one lookup when nothing is pending, so migrations that already ran add no runtime cost as the list grows.
     /// </summary>
     public static IReadOnlyList<KVCommit> BuildCommits(
         KVSnapshot snapshot,
@@ -67,7 +66,7 @@ public static partial class KVMigrator
         ArgumentNullException.ThrowIfNull(definition);
 
         // A child snapshot must not migrate its inherited members (always read from the parent).
-        return BuildCommitsCore(snapshot, definition.MigrationsByVersion, definition.InheritedPrefixes, user, timestamp);
+        return BuildCommitsCore(snapshot, definition.MigrationList, definition.InheritedPrefixes, user, timestamp);
     }
 
     /// <summary>Builds the migration commits and applies them to <paramref name="snapshot"/> in place.</summary>
@@ -97,7 +96,7 @@ public static partial class KVMigrator
     }
 
     /// <summary>
-    /// Migrates a batch of aggregates, each potentially at a different version. For every migration, the async
+    /// Migrates a batch of aggregates, each with its own pending migrations. For every migration, the async
     /// prepare phase (if any) runs once over just the subset that still needs it — so external data is fetched
     /// in one round-trip per migration, not per aggregate. Each subject's snapshot is advanced in place and its
     /// commits returned for persistence; subjects already current contribute no commits and trigger no prepare.
@@ -113,13 +112,12 @@ public static partial class KVMigrator
         ArgumentNullException.ThrowIfNull(migrations);
 
         // No definition here → nothing is stripped.
-        return MigrateBatchCoreAsync(subjects, Sorted(migrations), inheritedPrefixes: [], user, timestamp, cancellationToken);
+        return MigrateBatchCoreAsync(subjects, new KVMigrationList(migrations), inheritedPrefixes: [], user, timestamp, cancellationToken);
     }
 
     /// <summary>
-    /// Batch-migrates using the migrations registered on a root definition. Skips migrations already applied
-    /// across the whole batch by slicing from the lowest version present, so a batch that is entirely current
-    /// does no per-migration work.
+    /// Batch-migrates using the migrations registered on a root definition. Starts at the first migration any of the
+    /// batch still needs, so a batch without pending migrations does no per-migration work.
     /// </summary>
     public static Task<IReadOnlyList<KVMigrationResult>> MigrateBatchAsync(
         IReadOnlyList<KVMigrationSubject> subjects,
@@ -131,7 +129,7 @@ public static partial class KVMigrator
         ArgumentNullException.ThrowIfNull(subjects);
         ArgumentNullException.ThrowIfNull(definition);
 
-        return MigrateBatchCoreAsync(subjects, definition.MigrationsByVersion, definition.InheritedPrefixes, user, timestamp, cancellationToken);
+        return MigrateBatchCoreAsync(subjects, definition.MigrationList, definition.InheritedPrefixes, user, timestamp, cancellationToken);
     }
 
     // True when a snapshot carries the child mark (its inherited members are owned by the parent).
@@ -161,22 +159,22 @@ public static partial class KVMigrator
     // An already-current snapshot is not even copied.
     private static IReadOnlyList<KVCommit> BuildCommitsCore(
         KVSnapshot snapshot,
-        KVMigration[] sorted,
+        KVMigrationList migrations,
         IReadOnlyList<string> inheritedPrefixes,
         string user,
         DateTimeOffset? timestamp)
     {
-        if (sorted.Length == 0 || snapshot.SchemaVersion >= sorted[^1].ToVersion)
+        if (migrations.CountApplied(snapshot.LastMigration) == migrations.Count)
             return Array.Empty<KVCommit>();
 
         var run = new SnapshotMigrationRun(snapshot.Clone(), subject: null, inheritedPrefixes, user, timestamp ?? DateTimeOffset.UtcNow);
-        RunMigrations([run], sorted);
+        RunMigrations([run], migrations);
         return run.Commits;
     }
 
     private static async Task<IReadOnlyList<KVMigrationResult>> MigrateBatchCoreAsync(
         IReadOnlyList<KVMigrationSubject> subjects,
-        KVMigration[] sorted,
+        KVMigrationList migrations,
         IReadOnlyList<string> inheritedPrefixes,
         string user,
         DateTimeOffset? timestamp,
@@ -187,7 +185,7 @@ public static partial class KVMigrator
             .Select(subject => new SnapshotMigrationRun(subject.Snapshot, subject, inheritedPrefixes, user, stamp))
             .ToList();
 
-        await RunMigrationsAsync(runs, sorted, cancellationToken).ConfigureAwait(false);
+        await RunMigrationsAsync(runs, migrations, cancellationToken).ConfigureAwait(false);
 
         return runs
             .Select(run => new KVMigrationResult { Key = run.Subject!.Key, Commits = run.Commits })
@@ -196,26 +194,23 @@ public static partial class KVMigrator
 
     // ── The migration loop, shared by snapshots and drafts ────────────────────────────────────────────
 
-    private static KVMigration[] Sorted(IEnumerable<KVMigration> migrations)
-        => migrations.OrderBy(migration => migration.ToVersion).ToArray();
-
-    // Runs every pending migration over the runs, in version order, without prepare phases.
-    private static void RunMigrations<TRun>(IReadOnlyList<TRun> runs, KVMigration[] sorted)
+    // Runs every pending migration over the runs, in order, without prepare phases.
+    private static void RunMigrations<TRun>(IReadOnlyList<TRun> runs, KVMigrationList migrations)
         where TRun : IMigrationRun
     {
-        foreach (var (migration, subset) in PendingMigrations(runs, sorted))
+        foreach (var (migration, subset) in PendingMigrations(runs, migrations))
         {
             foreach (var run in subset)
                 run.Apply(migration, KVMigrationContext.None);
         }
     }
 
-    // Runs every pending migration over the runs, in version order. A migration's prepare phase runs once
+    // Runs every pending migration over the runs, in order. A migration's prepare phase runs once
     // over just the runs that still need it, and they share what it returns.
-    private static async Task RunMigrationsAsync<TRun>(IReadOnlyList<TRun> runs, KVMigration[] sorted, CancellationToken cancellationToken)
+    private static async Task RunMigrationsAsync<TRun>(IReadOnlyList<TRun> runs, KVMigrationList migrations, CancellationToken cancellationToken)
         where TRun : IMigrationRun
     {
-        foreach (var (migration, subset) in PendingMigrations(runs, sorted))
+        foreach (var (migration, subset) in PendingMigrations(runs, migrations))
         {
             var prepared = migration.Prepare is null
                 ? null
@@ -226,26 +221,19 @@ public static partial class KVMigrator
         }
     }
 
-    // Each migration that some run still needs, with those runs. Starts at the first migration newer than the
-    // lowest version in the batch (binary search), so applied migrations cost nothing however many there are,
-    // and a batch that is entirely current does no per-migration work. Lazy: a run's version is read after
-    // the previous migration was applied to it.
-    private static IEnumerable<(KVMigration Migration, List<TRun> Subset)> PendingMigrations<TRun>(IReadOnlyList<TRun> runs, KVMigration[] sorted)
+    // Each migration that some run still needs, with those runs, from the first pending one on. Lazy: how far a run is
+    // is asked after the previous migration was applied to it.
+    private static IEnumerable<(KVMigration Migration, List<TRun> Subset)> PendingMigrations<TRun>(IReadOnlyList<TRun> runs, KVMigrationList migrations)
         where TRun : IMigrationRun
     {
-        if (runs.Count == 0 || sorted.Length == 0)
+        if (runs.Count == 0)
             yield break;
 
-        var lowest = runs.Min(run => run.Version);
-        if (lowest >= sorted[^1].ToVersion)
-            yield break;
-
-        for (var index = FirstVersionAbove(sorted, lowest); index < sorted.Length; index++)
+        for (var position = runs.Min(run => run.CountApplied(migrations)); position < migrations.Count; position++)
         {
-            var migration = sorted[index];
-            var subset = runs.Where(run => migration.ToVersion > run.Version && migration.ToVersion <= run.TargetVersion).ToList();
+            var subset = runs.Where(run => run.CountApplied(migrations) <= position && position < run.CountWanted(migrations)).ToList();
             if (subset.Count > 0)
-                yield return (migration, subset);
+                yield return (migrations[position], subset);
         }
     }
 
@@ -274,25 +262,11 @@ public static partial class KVMigrator
             PreviousCommitId = working.LastCommitId,
             User = user,
             Timestamp = stamp,
-            MigrationToVersion = migration.ToVersion,
+            Title = $"Migration: {migration.Id}",
+            Description = migration.Description,
+            MigrationId = migration.Id,
             Changes = delta
         };
-    }
-
-    // First index in a version-sorted array whose ToVersion is strictly greater than version (upper bound).
-    private static int FirstVersionAbove(KVMigration[] sorted, int version)
-    {
-        int lo = 0, hi = sorted.Length;
-        while (lo < hi)
-        {
-            var mid = (lo + hi) >> 1;
-            if (sorted[mid].ToVersion > version)
-                hi = mid;
-            else
-                lo = mid + 1;
-        }
-
-        return lo;
     }
 
     // A snapshot advanced in place: each migration becomes a commit chained off the previous one, applied so
@@ -310,12 +284,12 @@ public static partial class KVMigrator
 
         public object? Key => subject?.Key;
 
-        public int Version => working.SchemaVersion;
-
-        public int TargetVersion => int.MaxValue;
-
         public KVMigrationSubject PrepareSubject
             => subject ?? throw new InvalidOperationException("Prepare phases only run on the batch path.");
+
+        public int CountApplied(KVMigrationList migrations) => migrations.CountApplied(working.LastMigration);
+
+        public int CountWanted(KVMigrationList migrations) => migrations.Count;
 
         public void Apply(KVMigration migration, KVMigrationContext context)
         {

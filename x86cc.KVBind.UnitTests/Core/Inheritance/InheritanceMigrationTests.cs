@@ -13,35 +13,35 @@ public class InheritanceMigrationTests
     public void Master_migration_backfills_both_inherited_and_non_inherited_fields()
     {
         var definition = DefinitionWithBackfills();
-        var master = new KVSnapshot { SchemaVersion = 1 };
+        var master = new KVSnapshot();
 
         KVMigrator.Migrate(master, definition);
 
         master.Data["MasterTerms"].Value.Should().Be("MIGRATED-TERMS");
         master.Data["Reference"].Value.Should().Be("MIGRATED-REF");
-        master.SchemaVersion.Should().Be(2);
+        master.LastMigration.Should().Be("v2");
     }
 
     [Fact]
     public void Child_migration_skips_the_inherited_backfill_but_applies_the_rest()
     {
         var definition = DefinitionWithBackfills();
-        var child = new KVSnapshot { SchemaVersion = 1 };
+        var child = new KVSnapshot();
         child.Data["$parent"] = KVValue.FromObject(true); // child mark
 
         KVMigrator.Migrate(child, definition);
 
         child.Data.Should().NotContainKey("MasterTerms");          // inherited — never backfilled into a child
         child.Data["Reference"].Value.Should().Be("MIGRATED-REF"); // non-inherited — applied
-        child.SchemaVersion.Should().Be(2);                        // version still advances
+        child.LastMigration.Should().Be("v2");                        // version still advances
     }
 
     [Fact]
     public async Task Batch_migration_skips_the_inherited_backfill_only_for_children()
     {
         var definition = DefinitionWithBackfills();
-        var master = new KVMigrationSubject { Key = "M", Snapshot = new KVSnapshot { SchemaVersion = 1 } };
-        var childSnapshot = new KVSnapshot { SchemaVersion = 1 };
+        var master = new KVMigrationSubject { Key = "M", Snapshot = new KVSnapshot() };
+        var childSnapshot = new KVSnapshot();
         childSnapshot.Data["$parent"] = KVValue.FromObject(true);
         var child = new KVMigrationSubject { Key = "C", Snapshot = childSnapshot };
 
@@ -52,7 +52,7 @@ public class InheritanceMigrationTests
         master.Snapshot.Data["Reference"].Value.Should().Be("MIGRATED-REF");
         child.Snapshot.Data.Should().NotContainKey("MasterTerms");
         child.Snapshot.Data["Reference"].Value.Should().Be("MIGRATED-REF");
-        child.Snapshot.SchemaVersion.Should().Be(2);
+        child.Snapshot.LastMigration.Should().Be("v2");
     }
 
     private static KVNodeDefinition DefinitionWithBackfills()
@@ -60,7 +60,7 @@ public class InheritanceMigrationTests
         var builder = new KVBindBuilder<Contract>();
         builder.Field(x => x.Reference);
         builder.Field(x => x.MasterTerms, f => f.Inherited());
-        builder.Migration(2, m => m
+        builder.Migration("v2", m => m
             .Backfill(KVTarget.Root.Seg("MasterTerms"), _ => "MIGRATED-TERMS") // inherited
             .Backfill(KVTarget.Root.Seg("Reference"), _ => "MIGRATED-REF"));   // non-inherited
         return builder.Build();

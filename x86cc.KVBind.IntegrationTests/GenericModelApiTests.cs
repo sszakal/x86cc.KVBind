@@ -6,6 +6,7 @@ using x86cc.KVBind.Core.Model;
 using x86cc.KVBind.Sample.Api;
 using x86cc.KVBind.Sample.Api.Aggregates;
 using x86cc.KVBind.Sample.Api.Claims;
+using x86cc.KVBind.Sample.Api.Underwriting;
 
 namespace x86cc.KVBind.IntegrationTests;
 
@@ -38,10 +39,10 @@ public sealed class GenericModelApiTests
     }
 
     [Fact]
-    public void Catalog_ServesEveryModel_WithItsSchemaVersion()
+    public void Catalog_ServesEveryModel_WithItsLastMigration()
     {
         Catalog.All.Select(m => m.Name).Should().BeEquivalentTo("claims", "underwriting", "large-100", "large-500", "large-1000", "large-2000", "deep");
-        Catalog.Find("UNDERWRITING")!.Definition.CurrentSchemaVersion.Should().Be(3, "model names are case-insensitive in routes");
+        Catalog.Find("UNDERWRITING")!.Definition.LastMigration.Should().Be(UnderwritingDefinitionBuilder.LastMigration, "model names are case-insensitive in routes");
     }
 
     [Fact]
@@ -76,12 +77,12 @@ public sealed class GenericModelApiTests
         var overlay = KVOverlay.Create(Claims.Definition.NewSnapshot(), "tester");
         Claims.BindNew(overlay).Patch(KVPatchOperation.Set("/ClaimNumber", "C-1"));
         var response = new AggregateSnapshotResponse(
-            Guid.NewGuid(), "claims", null, new AggregateData(overlay, Claims.Definition), new Dictionary<string, object?>(StringComparer.Ordinal), [], null, null, 1);
+            Guid.NewGuid(), "claims", null, new AggregateData(overlay, Claims.Definition), new Dictionary<string, object?>(StringComparer.Ordinal), [], null, null, "m1");
 
         var json = JsonSerializer.SerializeToNode(response, JsonSerializerOptions.Web)!;
 
         json["data"]!["ClaimNumber"]!.GetValue<string>().Should().Be("C-1", "property names of the data are the model's keys, not camel-cased");
-        json["schemaVersion"]!.GetValue<int>().Should().Be(1);
+        json["lastMigration"]!.GetValue<string>().Should().Be("m1");
     }
 
     [Theory]

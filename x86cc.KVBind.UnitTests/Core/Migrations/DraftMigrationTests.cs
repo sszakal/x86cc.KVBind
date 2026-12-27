@@ -12,7 +12,7 @@ namespace x86cc.KVBind.UnitTests.Core.Migrations;
 // resolved with the requested side.
 public class DraftMigrationTests
 {
-    private static readonly KVMigration RenameOwner = KVMigration.Define(2, m => m.RenameSegment("Owner", "Org/Name"));
+    private static readonly KVMigration RenameOwner = KVMigration.Define("v2", m => m.RenameSegment("Owner", "Org/Name"));
 
     [Fact]
     public void A_draft_on_the_pre_migration_head_lands_on_the_migrated_head_with_its_edits_in_the_new_layout()
@@ -23,7 +23,7 @@ public class DraftMigrationTests
         draft.Set("Kennels/k1/Occupant/Name", "Tom");
         var migrations = new[]
         {
-            KVMigration.Define(2, m => m
+            KVMigration.Define("v2", m => m
                 .RenameSegment("Owner", "Org/Name")
                 .RenameNode(KVTarget.Root.Seg("Kennels").AnyItem().Seg("Occupant"), "Pet")),
         };
@@ -32,12 +32,12 @@ public class DraftMigrationTests
         var result = KVMigrator.RebaseDraft(draft, head, migrations);
 
         result.Outcome.Should().Be(KVDraftMigrationOutcome.Rebased);
-        result.FromVersion.Should().Be(1);
-        result.ToVersion.Should().Be(2);
+        result.FromMigration.Should().BeNull();
+        result.ToMigration.Should().Be("v2");
         result.ResolvedConflicts.Should().BeEmpty();
         result.RemovedByMigration.Should().BeEmpty("renamed edits are carried, not removed");
         draft.BaseCommitId.Should().Be(head.LastCommitId);
-        draft.Snapshot.SchemaVersion.Should().Be(2);
+        draft.Snapshot.LastMigration.Should().Be("v2");
         draft.Changes.Keys.Should().BeEquivalentTo("Org/Name", "Kennels/k1/Pet/Name");
         Read(draft, "Org/Name").Should().Be("Bob's");
         Read(draft, "Kennels/k1/Pet/Name").Should().Be("Tom");
@@ -55,7 +55,7 @@ public class DraftMigrationTests
 
         KVMigrator.RebaseDraft(draft, head, [RenameOwner]);
 
-        draftBase.SchemaVersion.Should().Be(1);
+        draftBase.LastMigration.Should().BeNull();
         draftBase.Data["Owner"].Value.Should().Be("Acme");
         draftBase.Data.Should().NotContainKey("Org/Name");
         head.Data["Org/Name"].Value.Should().Be("Acme", "the head is only read");
@@ -161,7 +161,7 @@ public class DraftMigrationTests
         var draft = KVOverlay.Create(committed.Clone(), "bob");
         draft.Set("LegacyFlag", "mine");
         draft.Set("Owner", "Bob's");
-        var migrations = new[] { KVMigration.Define(2, m => m.Remove(KVTarget.Root.Seg("LegacyFlag"))) };
+        var migrations = new[] { KVMigration.Define("v2", m => m.Remove(KVTarget.Root.Seg("LegacyFlag"))) };
         var head = Migrated(committed, migrations);
 
         var result = KVMigrator.RebaseDraft(draft, head, migrations);
@@ -169,7 +169,7 @@ public class DraftMigrationTests
         var removal = result.RemovedByMigration.Should().ContainSingle().Subject;
         removal.Path.Should().Be("LegacyFlag");
         removal.Value.Value.Should().Be("mine");
-        removal.Version.Should().Be(2);
+        removal.MigrationId.Should().Be("v2");
         draft.Changes.Keys.Should().Equal("Owner");
     }
 
@@ -184,7 +184,7 @@ public class DraftMigrationTests
         draft.Set("Kennels/k3/Occupant/Name", "Bolt");
         var migrations = new[]
         {
-            KVMigration.Define(2, m => m.Backfill(
+            KVMigration.Define("v2", m => m.Backfill(
                 KVTarget.Root.Seg("Kennels").AnyItem().Seg("Occupant").Seg("Vaccinated"), _ => true)),
         };
         var head = Migrated(committed, migrations);
@@ -206,7 +206,7 @@ public class DraftMigrationTests
         draft.Set("Kennels/$items", KVValue.FromObject(new[] { "k1" }));
         var migrations = new[]
         {
-            KVMigration.Define(2, m => m.RenameNode(KVTarget.Root.Seg("Kennels").AnyItem().Seg("Occupant"), "Pet")),
+            KVMigration.Define("v2", m => m.RenameNode(KVTarget.Root.Seg("Kennels").AnyItem().Seg("Occupant"), "Pet")),
         };
         var head = Migrated(committed, migrations);
 
@@ -227,7 +227,7 @@ public class DraftMigrationTests
         var migrations = new[]
         {
             RenameOwner,
-            KVMigration.Define(3, m => m.Backfill(
+            KVMigration.Define("v3", m => m.Backfill(
                 KVTarget.Root.Seg("Org").Seg("Display"), view => view.Sibling("Name") + "!", overwrite: true)),
         };
         var head = Migrated(committed, migrations);
@@ -236,7 +236,7 @@ public class DraftMigrationTests
 
         head.Data["Org/Display"].Value.Should().Be("Acme!");
         Read(draft, "Org/Display").Should().Be("Bob's!");
-        draft.Snapshot.SchemaVersion.Should().Be(3);
+        draft.Snapshot.LastMigration.Should().Be("v3");
     }
 
     [Fact]
@@ -307,9 +307,9 @@ public class DraftMigrationTests
         var committed = ShelterV1();
         var draft = KVOverlay.Create(Migrated(committed, [RenameOwner]), "bob");
 
-        var act = () => KVMigrator.RebaseDraft(draft, committed, Array.Empty<KVMigration>());
+        var act = () => KVMigrator.RebaseDraft(draft, committed, [RenameOwner]);
 
-        act.Should().Throw<InvalidOperationException>().WithMessage("*newer than the head*");
+        act.Should().Throw<InvalidOperationException>().WithMessage("*'v2'*head*has not had yet*");
     }
 
     [Fact]
@@ -347,7 +347,7 @@ public class DraftMigrationTests
         var ownersSeen = new List<object?>();
         var migrations = new[]
         {
-            KVMigration.Define(2, m => m
+            KVMigration.Define("v2", m => m
                 .Prepare((subset, _) =>
                 {
                     calls.Add(subset.Select(subject => subject.Key).ToList());
@@ -395,12 +395,12 @@ public class DraftMigrationTests
         var builder = new KVBindBuilder<x86cc.KVBind.UnitTests.Core.Inheritance.Contract>();
         builder.Field(x => x.Reference);
         builder.Field(x => x.MasterTerms, f => f.Inherited());
-        builder.Migration(2, m => m
+        builder.Migration("v2", m => m
             .Backfill(KVTarget.Root.Seg("MasterTerms"), _ => "MIGRATED-TERMS")
             .Backfill(KVTarget.Root.Seg("Reference"), _ => "MIGRATED-REF"));
         var definition = builder.Build();
 
-        var committed = new KVSnapshot { SchemaVersion = 1, LastCommitId = Guid.NewGuid() };
+        var committed = new KVSnapshot { LastCommitId = Guid.NewGuid() };
         committed.Data["$parent"] = KVValue.FromObject(true);
         var draft = KVOverlay.Create(committed.Clone(), "bob");
         draft.Set("Reference", "Bob's");
@@ -419,7 +419,7 @@ public class DraftMigrationTests
     {
         var snapshot = ShelterV1();
 
-        KVMigrator.Migrate(snapshot, [KVMigration.Define(2, m => m.Backfill(
+        KVMigrator.Migrate(snapshot, [KVMigration.Define("v2", m => m.Backfill(
             KVTarget.Root.Seg("Kennels").AnyItem().Seg("Occupant").Seg("Vaccinated"), _ => true))]);
 
         snapshot.Data.Keys.Should().NotContain(key => key.StartsWith("Kennels/$items/"));
@@ -430,7 +430,7 @@ public class DraftMigrationTests
     {
         var builder = new KVBindBuilder<ShelterRoot>();
         builder.Field(x => x.Owner);
-        builder.Migration(2, m => m.RenameSegment("Owner", "Org/Name"));
+        builder.Migration("v2", m => m.RenameSegment("Owner", "Org/Name"));
         return builder.Build();
     }
 }

@@ -27,7 +27,7 @@ public static class AggregateEndpoints
         model.Name,
         model.Title,
         model.Description,
-        model.Definition.CurrentSchemaVersion,
+        model.Definition.LastMigration,
         model.CreateFields,
         model.SummaryFields,
         model.SupportsChildren,
@@ -55,7 +55,7 @@ public static class AggregateEndpoints
         group.MapGet("/info", (HttpContext context) =>
                 WithModel(context, modelName, model => Results.Ok(ToInfo(model))))
             .WithName($"Get{namePrefix}Info")
-            .WithSummary("Describes the model: title, create and summary fields, schema version.");
+            .WithSummary("Describes the model: title, create and summary fields, last migration.");
 
         group.MapGet("/definition", (HttpContext context) =>
                 WithModel(context, modelName, model => Results.Ok(model.Schema.Document)))
@@ -79,12 +79,12 @@ public static class AggregateEndpoints
         group.MapPost("/legacy", (HttpContext context, OpenDraftRequest request, AggregateService service, CancellationToken cancellationToken) =>
                 WithModelAsync(context, modelName, async model => Results.Ok(await service.CreateLegacyAsync(model, request.User, cancellationToken))))
             .WithName($"Create{namePrefix}Legacy")
-            .WithSummary("Stores an aggregate in the model's old layout (an older schema version), to demonstrate migrations.");
+            .WithSummary("Stores an aggregate in the model's old layout (from before its migrations), to demonstrate migrations.");
 
         group.MapPost("/migrate", (HttpContext context, AggregateService service, CancellationToken cancellationToken) =>
                 WithModelAsync(context, modelName, async model => Results.Ok(await service.MigrateAllAsync(model, cancellationToken))))
             .WithName($"Migrate{namePrefix}s")
-            .WithSummary("Migrates every stored aggregate to the current schema version in one batch.");
+            .WithSummary("Migrates every stored aggregate up to the newest migration, in one batch.");
 
         group.MapGet("/{id:guid}/snapshot", (HttpContext context, Guid id, AggregateService service, CancellationToken cancellationToken) =>
                 WithModelAsync(context, modelName, async model => OkOrNotFound(await service.GetSnapshotAsync(model, id, cancellationToken))))

@@ -25,7 +25,7 @@ public static class UnderwritingModel
         legacySnapshot: LegacySnapshot);
 
     /// <summary>
-    /// An application as an old release stored it (schema version 0): the applicant under its former key
+    /// An application as an old release stored it (before any migration): the applicant under its former key
     /// <c>Basics/InsuredName</c>, an <c>INDIVIDUAL</c> insured with <c>Name</c>, a <c>LegacyScore</c> the
     /// model no longer has, and the number in <c>LegacyReference</c>. The v1–v3 migrations turn it into
     /// today's layout when it is first read (or by the batch migration).
@@ -33,7 +33,7 @@ public static class UnderwritingModel
     public static KVSnapshot LegacySnapshot(string user)
     {
         var suffix = Random.Shared.Next(1000, 9999).ToString(System.Globalization.CultureInfo.InvariantCulture);
-        var snapshot = new KVSnapshot { SchemaVersion = 0, CreatedBy = user, ModifiedBy = user };
+        var snapshot = new KVSnapshot { LastMigration = null, CreatedBy = user, ModifiedBy = user };
         snapshot.Data["Status"] = new KVValue<string>("draft");
         snapshot.Data["LineOfBusiness"] = new KVValue<LineOfBusiness>(LineOfBusiness.Property);
         snapshot.Data["Basics/InsuredName"] = new KVValue<string>($"Legacy Holdings {suffix}");

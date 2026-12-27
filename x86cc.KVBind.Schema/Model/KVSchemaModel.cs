@@ -14,8 +14,8 @@ public sealed class KVSchemaDocument
     /// <summary>The model's name, e.g. the root node's CLR type name.</summary>
     public string Model { get; set; } = string.Empty;
 
-    /// <summary>The newest schema (migration) version the definition declares; 0 without migrations.</summary>
-    public int SchemaVersion { get; set; }
+    /// <summary>The id of the newest migration the definition declares; null without migrations.</summary>
+    public string? LastMigration { get; set; }
 
     public KVNodeSchema Root { get; set; } = new();
 }

@@ -343,11 +343,11 @@ public sealed class ApiScenarioTests(SampleApiFixture fixture)
     public async Task LegacyAggregate_IsMigratedOnFirstRead_WithMigrationCommitsInItsHistory()
     {
         var legacy = await fixture.Service().CreateLegacyAsync(this.Underwriting, "importer", default);
-        legacy.SchemaVersion.Should().Be(0);
+        legacy.LastMigration.Should().BeNull();
 
         var snapshot = await fixture.Service().GetSnapshotAsync(this.Underwriting, legacy.Id, default);
 
-        snapshot!.SchemaVersion.Should().Be(UnderwritingDefinitionBuilder.SchemaVersion);
+        snapshot!.LastMigration.Should().Be(UnderwritingDefinitionBuilder.LastMigration);
         var data = snapshot.Data.ToJsonObject();
         data["Basics"]!["ApplicantName"]!.GetValue<string>().Should().StartWith("Legacy Holdings", "v1 renamed InsuredName");
         data["Basics"]!["Channel"]!.GetValue<string>().Should().Be("Broker", "v1 backfilled the channel");
@@ -357,7 +357,8 @@ public sealed class ApiScenarioTests(SampleApiFixture fixture)
         data.ContainsKey("LegacyScore").Should().BeFalse();
 
         var history = (await fixture.Service().ListChangeSetsAsync(this.Underwriting, legacy.Id, 0, 100, default)).Items;
-        history.Select(c => c.MigrationToVersion).Should().BeEquivalentTo(new int?[] { 1, 2, 3 });
+        history.Select(c => c.MigrationId).Should().BeEquivalentTo(this.Underwriting.Definition.Migrations.Select(migration => migration.Id));
+        history.Should().OnlyContain(c => c.Title == $"Migration: {c.MigrationId}" && c.Description!.Length > 0);
     }
 
     [Fact]
@@ -370,7 +371,7 @@ public sealed class ApiScenarioTests(SampleApiFixture fixture)
 
         result.Migrated.Should().BeGreaterThanOrEqualTo(2);
         var list = await fixture.Service().ListAsync(this.Underwriting, default);
-        list.Where(a => a.Id == first.Id || a.Id == second.Id).Should().OnlyContain(a => a.SchemaVersion == UnderwritingDefinitionBuilder.SchemaVersion);
+        list.Where(a => a.Id == first.Id || a.Id == second.Id).Should().OnlyContain(a => a.LastMigration == UnderwritingDefinitionBuilder.LastMigration);
         (await fixture.Service().MigrateAllAsync(this.Underwriting, default)).Migrated.Should().Be(0, "a second run finds nothing behind");
     }
 

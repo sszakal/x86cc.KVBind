@@ -7,17 +7,26 @@ sidebar_position: 3
 
 As a layout evolves, persisted data has to move with it. Because KVBind stores values by canonical path rather than the serialized C# shape, **additive** changes — a new optional field, a new collection, a reordered UI — need no migration at all; old data simply reads through. Migrations are for changes that genuinely transform stored data: backfilling a value, removing a field, moving or renaming a path, or swapping a nested node's type.
 
-A migration translates into a **migration commit** — the same replayable `KVCommit` as any edit, with `MigrationToVersion` set — so a snapshot stays reconstructible from its commit chain. Migrations are registered on the root definition, and each targets a schema version:
+A migration translates into a **migration commit** — the same replayable `KVCommit` as any edit, with `MigrationId` set — so a snapshot stays reconstructible from its commit chain. Migrations are registered on the root definition, and each has an id:
 
 ```csharp
-builder.Migration(2, m => m
+builder.Migration("2026-02-10-status", m => m
+    .Description("Every document got a status.")            // optional, shown in the history
     .Backfill(KVTarget.Root.Seg("Status"), _ => "draft")   // new field, backfilled
     .Remove(KVTarget.Root.Seg("LegacyCode")));             // dropped field
 
-builder.Migration(3, m => m
+builder.Migration("2026-03-24-general-to-header", m => m
     .RenameSegment("General", "Header")                    // field-group key renamed
     .RenameField(KVTarget.Root.Seg("LineItems").AnyItem().Seg("Description"), "Details"));
 ```
+
+The id is any permanent, unique text; a date and a short name read well. Ids are never compared or sorted: migrations run **in the order they are registered**, and a snapshot stores only the id of the last one it had (`LastMigration`). Everything registered after that one is pending.
+
+- **Always add new migrations at the end.** One inserted before a migration that already ran, or moved, is never applied to the data that had it, and nothing reports that.
+- **Never rename or remove a migration that has run.** Data that last had it is refused with an error, as is data stored by a newer release.
+- Registering the same id twice throws.
+
+`Description(...)` is optional. The migration commit gets the title `Migration: <id>` and that description, so the history explains itself.
 
 ## Operations
 
@@ -59,7 +68,7 @@ m.RenameNode(KVTarget.Root.Seg("Party"), "Counterparty");   // rename a nested-n
 Swapping a nested node from one type to another (here `PERSON` → `COMPANY`) flips the `$type` discriminator and reshapes the fields: drop the old type's unique fields, add the new type's, leave common fields untouched.
 
 ```csharp
-builder.Migration(4, m => m.ReplaceNestedType(
+builder.Migration("2026-04-15-person-to-company", m => m.ReplaceNestedType(
     KVTarget.Root.Seg("Party").OfType("PERSON"),
     toType: "COMPANY",
     reshape: r => r
@@ -84,7 +93,7 @@ builder.Migration(4, m => m.ReplaceNestedType(
 | `Context` | the batch context: `Key` / `KeyAs<T>()` and `Prepared` / `PreparedAs<T>()` |
 
 ```csharp
-builder.Migration(6, m => m.Backfill(
+builder.Migration("2026-06-01-line-currency", m => m.Backfill(
     KVTarget.Root.Seg("LineItems").AnyItem().Seg("Currency"),
     view => view.Absolute("General/DefaultCurrency") ?? "EUR"));
 ```
@@ -92,12 +101,12 @@ builder.Migration(6, m => m.Backfill(
 ## Applying migrations
 
 ```csharp
-// Brings the snapshot up to the newest registered version — one chained commit per pending migration.
+// Brings the snapshot up to the newest registered migration — one chained commit per pending migration.
 var commits = KVMigrator.Migrate(snapshot, definition);
 // persist the snapshot and append the commits to its history
 ```
 
-Only migrations newer than the snapshot's `SchemaVersion` run, each as its own commit; an already-current snapshot does nothing. Applied migrations never re-run and the up-to-date check is O(1), so the list stays cheap no matter how long it grows. A migration that changes no data still produces a commit, so the version advances.
+Only migrations registered after the snapshot's `LastMigration` run, each as its own commit; a snapshot that had the newest one does nothing. Applied migrations never re-run and the check is one lookup (`snapshot.HasPendingMigrations(definition)`), so the list stays cheap no matter how long it grows. A migration that changes no data still produces a commit, so it counts as done.
 
 `Migrate` applies the commits to the snapshot in place. To inspect or store the commits first, build them without touching the snapshot and apply them yourself:
 
@@ -106,11 +115,11 @@ var commits = KVMigrator.BuildCommits(snapshot, definition);
 snapshot.Apply(commits);
 ```
 
-Every overload takes an optional `user` and `timestamp`. By default migration commits are authored by `KVMigrator.MigrationUser` (`"system:migration"`) and carry `MigrationToVersion`, so a history view can tell them apart from user edits.
+Every overload takes an optional `user` and `timestamp`. By default migration commits are authored by `KVMigrator.MigrationUser` (`"system:migration"`) and carry the `MigrationId`, so a history view can tell them apart from user edits.
 
 For a [child aggregate](/workflows/inheritance), the definition-based overloads leave inherited members alone: they are always read from the parent, which migrates itself.
 
-Migrations can also be defined outside a builder with `KVMigration.Define(version, m => ...)` and passed as a list to the `BuildCommits` / `Migrate` / `MigrateBatchAsync` overloads that take `IEnumerable<KVMigration>`.
+Migrations can also be defined outside a builder with `KVMigration.Define(id, m => ...)` and passed as a list to the `BuildCommits` / `Migrate` / `MigrateBatchAsync` overloads that take `IEnumerable<KVMigration>`.
 
 Migrations run without a bound aggregate, so no change reactions run: write derived values explicitly as part of the migration.
 
@@ -129,8 +138,8 @@ The draft's base and its view (base plus changes) are migrated as throwaway copi
 - **Conflicts** (the draft and a committed change touched the same path) are resolved for the committed side by default; pass `KVConflictResolution.Ours` to keep the draft's value instead. They are listed in `result.ResolvedConflicts`, with the draft's value (`OursValue`) and the committed one (`MainValue`).
 - **Draft edits a migration deleted** (for example a field `Remove(...)` dropped) are listed in `result.RemovedByMigration`. Renamed and moved edits are carried, not reported.
 - Data the draft added — a new collection item, a nested node it initialized — is migrated like committed data, and value factories read the draft's values.
-- A draft whose base is already at the snapshot's schema version is left alone (`AlreadyCurrent`): catching up on ordinary commits is the normal, interactive rebase. A rebase in progress from the old layout is abandoned and redone (`result.AbandonedRebase`).
-- The snapshot must already be at the definition's current version, or `RebaseDraft` throws. KVBind never migrates or saves the snapshot for you.
+- A draft whose base had the same migrations as the snapshot is left alone (`AlreadyCurrent`): catching up on ordinary commits is the normal, interactive rebase. A rebase in progress from the old layout is abandoned and redone (`result.AbandonedRebase`).
+- The snapshot must already be fully migrated, or `RebaseDraft` throws. KVBind never migrates or saves the snapshot for you.
 
 When to run it is up to the application: when a draft is next read, or from a background runner. `KVMigrator.RebaseDraftsAsync` takes a batch (`KVDraftMigrationSubject`: a key, the draft and its aggregate's migrated snapshot) and runs each migration's prepare phase once over the drafts that still need it. The prepare phase receives each draft's view as the subject's snapshot; the draft's base and its view share the prepared data.
 
@@ -140,20 +149,20 @@ Collection order follows the rebase's membership rule: when the committed side a
 
 ## New aggregates
 
-A brand-new aggregate is already in the newest layout, so mint its snapshot through the definition to stamp the current version — otherwise it defaults to `0`, would be mistaken for legacy data, and would be needlessly re-migrated:
+A brand-new aggregate is already in the newest layout, so mint its snapshot through the definition: it then counts as fully migrated. A plain `new KVSnapshot()` has no `LastMigration` and would get every migration:
 
 ```csharp
-var snapshot = definition.NewSnapshot();   // born stamped at CurrentSchemaVersion
+var snapshot = definition.NewSnapshot();   // LastMigration = the newest migration
 ```
 
-A snapshot created some other way (for example imported data already in the current layout) can be stamped with `snapshot.StampCurrentSchemaVersion(definition)`. Both are extension methods in `x86cc.KVBind.Core.Migrations`.
+A snapshot created some other way (for example imported data already in the current layout) can be marked with `snapshot.MarkAsMigrated(definition)`. Both are extension methods in `x86cc.KVBind.Core.Migrations`.
 
 ## Background migration in batches
 
 For large data sets, `KVMigrator.MigrateBatchAsync` runs an optional async **prepare** phase once per migration over only the subset of a batch that still needs it, so external lookups for a backfill are fetched in one round-trip instead of per aggregate:
 
 ```csharp
-builder.Migration(5, m => m
+builder.Migration("2026-05-06-rates", m => m
     .Prepare((subset, ct) => LoadRatesAsync(subset.Select(s => s.Key), ct))   // one batch fetch
     .Backfill(KVTarget.Root.Seg("Rate"),
         view => view.Context.PreparedAs<IReadOnlyDictionary<object, decimal>>()[view.Context.Key!]));
@@ -162,4 +171,4 @@ var subjects = aggregates.Select(a => new KVMigrationSubject { Key = a.Id, Snaps
 var results = await KVMigrator.MigrateBatchAsync(subjects, definition, cancellationToken: ct);
 ```
 
-Each `KVMigrationResult` has the subject's `Key` and the `Commits` applied to its snapshot; persist both. Subjects already at the latest version contribute no commits and trigger no prepare, so re-running a partially completed migration over already-migrated data is a no-op.
+Each `KVMigrationResult` has the subject's `Key` and the `Commits` applied to its snapshot; persist both. Subjects without pending migrations contribute no commits and trigger no prepare, so re-running a partially completed migration over already-migrated data is a no-op.

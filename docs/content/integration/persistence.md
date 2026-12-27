@@ -27,7 +27,7 @@ All KVBind data types serialize with `System.Text.Json` without extra configurat
 {
   "LastCommitId": "43021928-35c5-4b25-8260-322609a3cb53",
   "LastCommitTimestamp": "2026-01-01T00:00:00+00:00",
-  "SchemaVersion": 3,
+  "LastMigration": "2026-08-31-application-number",
   "Data": {
     "Title":                     { "t": "s",   "v": "Services Agreement" },
     "LineItems/$items":          { "t": "s[]", "v": ["shipping", "handling"] },

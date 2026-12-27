@@ -86,7 +86,7 @@ export interface KVNodeSchema {
   annotations: KVAnnotationSchema[];
 }
 
-export interface KVSchemaDocument { model: string; schemaVersion: number; root: KVNodeSchema; }
+export interface KVSchemaDocument { model: string; lastMigration: string | null; root: KVNodeSchema; }
 
 // Points every `ref` item type at the node of the type it names, so a recursive schema reads as a tree of
 // any depth (the object graph becomes cyclic; it is only read, never serialized again).

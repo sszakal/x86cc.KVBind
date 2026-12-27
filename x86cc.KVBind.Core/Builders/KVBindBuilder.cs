@@ -245,24 +245,28 @@ public sealed class KVBindBuilder<TEntity>
     }
 
     /// <summary>
-    /// Registers a schema migration that brings persisted data up to <paramref name="toVersion"/>. Each
-    /// migration translates into one migration commit (see <see cref="KVMigrator"/>). Only valid on the root
-    /// definition; versions must be unique.
+    /// Registers a schema migration for persisted data. Migrations run in the order they are registered, and stored
+    /// data remembers only the id of the last one it had, so <b>always add new migrations at the end</b>: one inserted
+    /// before a migration that already ran is never applied to the data that had it. Each migration translates into
+    /// one migration commit (see <see cref="KVMigrator"/>). Only valid on the root definition.
     /// </summary>
-    public void Migration(int toVersion, Action<KVMigrationBuilder> configure)
+    /// <param name="id">A permanent, unique name in any convention, for example <c>2026-12-27-rename-applicant</c>.</param>
+    /// <param name="configure">The migration's steps, and its description.</param>
+    public void Migration(string id, Action<KVMigrationBuilder> configure)
     {
+        ArgumentException.ThrowIfNullOrWhiteSpace(id);
         ArgumentNullException.ThrowIfNull(configure);
         if (!string.IsNullOrEmpty(this.definition.SubSegmentPath))
         {
             throw new InvalidOperationException("Migrations can only be declared on the root definition.");
         }
 
-        if (this.definition.Migrations.Exists(migration => migration.ToVersion == toVersion))
+        if (this.definition.Migrations.Exists(migration => string.Equals(migration.Id, id, StringComparison.Ordinal)))
         {
-            throw new InvalidOperationException($"A migration to version {toVersion} is already declared.");
+            throw new InvalidOperationException($"A migration with the id '{id}' is already registered.");
         }
 
-        this.definition.Migrations.Add(KVMigration.Define(toVersion, configure));
+        this.definition.Migrations.Add(KVMigration.Define(id, configure));
     }
 
     public void Validation(Action<KVGroupRuleBuilder<TEntity>> configure)

@@ -19,10 +19,10 @@ public class KVSchemaMapperTests
     private static readonly KVSchemaDocument Schema = KVSchemaMapper.Map(BuildDefinition(), nameof(SchemaPolicy));
 
     [Fact]
-    public void Document_CarriesModelNameSchemaVersionAndUnkeyedRoot()
+    public void Document_CarriesModelNameLastMigrationAndUnkeyedRoot()
     {
         Schema.Model.Should().Be("SchemaPolicy");
-        Schema.SchemaVersion.Should().Be(2);
+        Schema.LastMigration.Should().Be("v2");
         Schema.Root.Key.Should().BeEmpty();
         Schema.Root.Operations.Should().Equal("SUBMIT");
     }
@@ -291,7 +291,7 @@ public class KVSchemaMapperTests
             .Required());
 
         builder.Operation(x => x.Submit);
-        builder.Migration(2, m => m.Backfill(KVTarget.Root.Seg("Count"), _ => 3));
+        builder.Migration("v2", m => m.Backfill(KVTarget.Root.Seg("Count"), _ => 3));
         return builder.Build();
     }
 }

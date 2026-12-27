@@ -20,7 +20,7 @@ import { KVSchemaDocument } from './schema';
         <a [routerLink]="['/m', model]" class="text-sm font-medium text-brand-500 hover:text-brand-600">← {{ info?.title ?? model }}</a>
         <h1 class="mt-0.5 text-xl font-bold text-gray-900 dark:text-white"><span class="font-mono text-lg">{{ id }}</span></h1>
         @if (snapshot) {
-          <p class="text-xs text-gray-500">schema v{{ snapshot.schemaVersion }} · last commit {{ snapshot.lastCommitTimestamp | date: 'medium' }}
+          <p class="text-xs text-gray-500">{{ snapshot.lastMigration ? 'last migration ' + snapshot.lastMigration + ' · ' : '' }}last commit {{ snapshot.lastCommitTimestamp | date: 'medium' }}
             @if (snapshot.parentId) { · child of <a class="font-mono text-brand-500" [routerLink]="['/m', model, snapshot.parentId]">{{ snapshot.parentId.slice(0, 8) }}</a> }
           </p>
         }
@@ -67,7 +67,7 @@ import { KVSchemaDocument } from './schema';
                 <p class="mt-1 text-xs text-gray-500">
                   {{ changeset.changes.length }} change(s)
                   @if (changeset.events.length) { · <span class="text-indigo-600">{{ changeset.events.length }} event(s)</span> }
-                  @if (changeset.migrationToVersion != null) { · <span class="text-amber-600">migration → v{{ changeset.migrationToVersion }}</span> }
+                  @if (changeset.migrationId) { · <span class="text-amber-600">migration</span> }
                 </p>
               </button>
             } @empty { <p class="text-sm text-gray-500">No commits.</p> }

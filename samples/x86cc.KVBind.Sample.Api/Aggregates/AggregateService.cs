@@ -63,7 +63,7 @@ public sealed class AggregateService(IDocumentSession session, RequestTimings ti
         }
         else
         {
-            // Mint the snapshot via the definition so it is born stamped at the current schema version.
+            // Mint the snapshot via the definition so it counts as fully migrated.
             var newSnapshot = model.Definition.NewSnapshot();
             root = timings.Measure("bind", () => model.BindNew(KVOverlay.Create(newSnapshot, request.User)));
         }
@@ -126,7 +126,7 @@ public sealed class AggregateService(IDocumentSession session, RequestTimings ti
                     document.Snapshot.LastCommitId,
                     document.Snapshot.Modified,
                     document.Snapshot.ModifiedBy,
-                    document.Snapshot.SchemaVersion);
+                    document.Snapshot.LastMigration);
             })
             .ToArray());
     }
@@ -168,7 +168,7 @@ public sealed class AggregateService(IDocumentSession session, RequestTimings ti
                 document.Commit.Timestamp,
                 document.Commit.Title,
                 document.Commit.Description,
-                document.Commit.MigrationToVersion,
+                document.Commit.MigrationId,
                 document.Changes,
                 document.Events))
             .ToArray();
@@ -187,17 +187,17 @@ public sealed class AggregateService(IDocumentSession session, RequestTimings ti
         session.Store(document);
         await timings.MeasureAsync("persist", () => session.SaveChangesAsync(cancellationToken));
         return new AggregateSummaryResponse(
-            document.Id, null, new JsonObject(), null, document.Snapshot.Modified, user, document.Snapshot.SchemaVersion);
+            document.Id, null, new JsonObject(), null, document.Snapshot.Modified, user, document.Snapshot.LastMigration);
     }
 
-    /// <summary>Brings every stored aggregate of the model up to the current schema version.</summary>
+    /// <summary>Brings every stored aggregate of the model up to the newest migration.</summary>
     public async Task<MigrationBatchResponse> MigrateAllAsync(IAggregateModel model, CancellationToken cancellationToken)
     {
         var documents = await timings.MeasureAsync("load", () => session.Query<AggregateSnapshotDocument>()
             .Where(document => document.Model == model.Name)
             .ToListAsync(cancellationToken));
 
-        var behind = documents.Where(document => document.Snapshot.SchemaVersion < model.Definition.CurrentSchemaVersion).ToList();
+        var behind = documents.Where(document => document.Snapshot.HasPendingMigrations(model.Definition)).ToList();
 
         // Drafts opened before the migration stay based on the old snapshot; keep it for those aggregates.
         var withDrafts = await timings.MeasureAsync("load", () => session.Query<AggregateDraftDocument>()
@@ -229,7 +229,7 @@ public sealed class AggregateService(IDocumentSession session, RequestTimings ti
         }
 
         await timings.MeasureAsync("persist", () => session.SaveChangesAsync(cancellationToken));
-        return new MigrationBatchResponse(documents.Count, behind.Count, commits, model.Definition.CurrentSchemaVersion);
+        return new MigrationBatchResponse(documents.Count, behind.Count, commits, model.Definition.LastMigration);
     }
 
     // ── Drafts ───────────────────────────────────────────────────────────────────
@@ -251,7 +251,7 @@ public sealed class AggregateService(IDocumentSession session, RequestTimings ti
             session.LoadAsync<AggregateDraftDocument>(AggregateDraftDocument.DraftId(id, request.User), cancellationToken));
         if (existing is not null)
         {
-            await this.AttachBaseAsync(existing, snapshotDocument, cancellationToken);
+            await this.AttachBaseAsync(model, existing, snapshotDocument, cancellationToken);
             await this.MigrateDraftAsync(model, existing, snapshotDocument, parentSnapshot, cancellationToken);
             return this.ProjectDraft(model, existing, snapshotDocument, parentSnapshot);
         }
@@ -832,9 +832,9 @@ public sealed class AggregateService(IDocumentSession session, RequestTimings ti
             return null;
         }
 
-        // Migrate on load: an aggregate stored under an older schema is brought up to date the first time
-        // it is read, and the migration commits join its history like any other commit.
-        if (document.Snapshot.SchemaVersion < model.Definition.CurrentSchemaVersion)
+        // Migrate on load: an aggregate with pending migrations is brought up to date the first time it is read, and
+        // the migration commits join its history like any other commit. One stored by a newer build is refused.
+        if (document.Snapshot.HasPendingMigrations(model.Definition))
         {
             await this.KeepBaseForOtherDraftsAsync(model, id, committingDraftId: null, document.Snapshot.Clone(), cancellationToken);
             var commits = timings.Measure("migrate", () => KVMigrator.Migrate(document.Snapshot, model.Definition));
@@ -845,11 +845,6 @@ public sealed class AggregateService(IDocumentSession session, RequestTimings ti
 
             session.Store(document);
             await timings.MeasureAsync("persist", () => session.SaveChangesAsync(cancellationToken));
-        }
-        else if (document.Snapshot.SchemaVersion > model.Definition.CurrentSchemaVersion)
-        {
-            throw new InvalidOperationException(
-                $"Aggregate '{id}' is at schema version {document.Snapshot.SchemaVersion}, newer than this build ({model.Definition.CurrentSchemaVersion}).");
         }
 
         return document;
@@ -882,7 +877,7 @@ public sealed class AggregateService(IDocumentSession session, RequestTimings ti
             return null;
         }
 
-        await this.AttachBaseAsync(draft, snapshotDocument, cancellationToken);
+        await this.AttachBaseAsync(model, draft, snapshotDocument, cancellationToken);
         var parentSnapshot = await this.LoadParentSnapshotAsync(model, snapshotDocument, cancellationToken);
         await this.MigrateDraftAsync(model, draft, snapshotDocument, parentSnapshot, cancellationToken);
         return (draft, snapshotDocument, parentSnapshot);
@@ -895,7 +890,7 @@ public sealed class AggregateService(IDocumentSession session, RequestTimings ti
     private async Task MigrateDraftAsync(
         IAggregateModel model, AggregateDraftDocument draft, AggregateSnapshotDocument latest, KVSnapshot? parentSnapshot, CancellationToken cancellationToken)
     {
-        if (draft.Base is not { } draftBase || draftBase.SchemaVersion >= latest.Snapshot.SchemaVersion)
+        if (draft.Base is not { } draftBase || !draftBase.HasPendingMigrations(model.Definition))
         {
             return;
         }
@@ -916,14 +911,14 @@ public sealed class AggregateService(IDocumentSession session, RequestTimings ti
                 Kind = conflict.Kind == KVConflictKind.Order ? "Reordered" : "Replaced",
                 DraftValue = conflict.OursValue?.Value,
                 CommittedValue = conflict.MainValue?.Value,
-                SchemaVersion = result.ToVersion
+                Migration = result.ToMigration
             }));
         draft.MigrationNotices.AddRange(result.RemovedByMigration.Select(removal => new DraftMigrationNotice
         {
             Path = removal.Path,
             Kind = "Removed",
             DraftValue = removal.Value.Value,
-            SchemaVersion = removal.Version
+            Migration = removal.MigrationId
         }));
 
         session.Store(draft);
@@ -932,7 +927,7 @@ public sealed class AggregateService(IDocumentSession session, RequestTimings ti
 
     // Gives a loaded draft its base snapshot: the aggregate's current one while the draft is up to date,
     // otherwise the copy kept when the aggregate moved on.
-    private async Task AttachBaseAsync(AggregateDraftDocument draft, AggregateSnapshotDocument latest, CancellationToken cancellationToken)
+    private async Task AttachBaseAsync(IAggregateModel model, AggregateDraftDocument draft, AggregateSnapshotDocument latest, CancellationToken cancellationToken)
     {
         if (draft.Snapshot is { } embedded)
         {
@@ -967,7 +962,7 @@ public sealed class AggregateService(IDocumentSession session, RequestTimings ti
         }
         else
         {
-            draft.Base = await this.RebuildBaseAsync(draft, latest, cancellationToken)
+            draft.Base = await this.RebuildBaseAsync(model, draft, latest, cancellationToken)
                          ?? throw new InvalidOperationException($"The base snapshot (commit '{draft.BaseCommitId}') of draft '{draft.Id}' is missing.");
         }
     }
@@ -975,23 +970,25 @@ public sealed class AggregateService(IDocumentSession session, RequestTimings ti
     // The kept copy can be gone: while this draft was being saved, two other commits may have replaced its base and
     // then dropped the copy, not seeing a draft that refers to it. The history still leads to it. Null when it does
     // not: an aggregate stored without commits (a legacy one) starts with data no commit holds.
-    private async Task<KVSnapshot?> RebuildBaseAsync(AggregateDraftDocument draft, AggregateSnapshotDocument latest, CancellationToken cancellationToken)
+    private async Task<KVSnapshot?> RebuildBaseAsync(IAggregateModel model, AggregateDraftDocument draft, AggregateSnapshotDocument latest, CancellationToken cancellationToken)
     {
         var documents = await timings.MeasureAsync("load", () => session.Query<AggregateChangeSetDocument>()
             .Where(document => document.AggregateId == draft.AggregateId && document.Model == draft.Model)
             .ToListAsync(cancellationToken));
         if (draft.BaseCommitId is null
-            || Chain(documents, null, draft.BaseCommitId, strict: true) is not [{ MigrationToVersion: null }, ..] history
+            || Chain(documents, null, draft.BaseCommitId, strict: true) is not [{ MigrationId: null }, ..] history
             || Chain(documents, draft.BaseCommitId, latest.Snapshot.LastCommitId, strict: true) is not { } later)
         {
             return null;
         }
 
-        // The version the data had then: what the first migration after it started from.
-        var firstMigration = later.Find(commit => commit.MigrationToVersion is not null);
+        // The last migration the data had then: the one registered before the first that ran after it.
+        var firstMigration = later.Find(commit => commit.MigrationId is not null)?.MigrationId;
         var snapshot = new KVSnapshot { Created = latest.Snapshot.Created, CreatedBy = latest.Snapshot.CreatedBy };
         snapshot.Apply(history);
-        snapshot.SchemaVersion = firstMigration?.MigrationToVersion - 1 ?? latest.Snapshot.SchemaVersion;
+        snapshot.LastMigration = firstMigration is null
+            ? latest.Snapshot.LastMigration
+            : model.Definition.Migrations.TakeWhile(migration => migration.Id != firstMigration).LastOrDefault()?.Id;
         session.Store(new AggregateBaseSnapshotDocument { Id = draft.BaseCommitId.Value, Model = draft.Model, AggregateId = draft.AggregateId, Snapshot = snapshot.Clone() });
         return snapshot;
     }
@@ -1075,7 +1072,7 @@ public sealed class AggregateService(IDocumentSession session, RequestTimings ti
             parentSnapshot is null ? [] : model.Definition.InheritedPrefixes,
             document.Snapshot.LastCommitId,
             document.Snapshot.LastCommitTimestamp,
-            document.Snapshot.SchemaVersion));
+            document.Snapshot.LastMigration));
     }
 
     private AggregateDraftResponse ProjectDraft(

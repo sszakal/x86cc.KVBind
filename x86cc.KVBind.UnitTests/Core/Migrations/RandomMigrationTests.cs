@@ -39,7 +39,7 @@ public class RandomMigrationTests
         var stepwise = snapshot.Clone();
         for (var version = 1; version <= migrations.Count; version++) KVMigrator.Migrate(stepwise, migrations.Take(version));
         DraftScenarios.ShouldShow(DraftScenarios.View(stepwise), DraftScenarios.View(migrated), $"seed {seed}: one release at a time");
-        migrated.SchemaVersion.Should().Be(migrations.Count);
+        migrated.LastMigration.Should().Be(migrations[^1].Id);
     }
 
     [Theory]
@@ -77,7 +77,7 @@ public class RandomMigrationTests
         var other = KVRootNode.Create<ChangedRoot>(KVOverlay.Create(committed.Clone(), "alice"), ChangedPathsTests.Definition);
         for (var edits = 0; edits < 5; edits++) ChangedPathsTests.Edit(other, random);
         head.Apply(other.Model.Overlay.ToCommit(DateTimeOffset.UtcNow));
-        KVMigration[] migrations = [KVMigration.Define(1, steps => steps.RenameField(Part().Seg("Name"), "Label").RenameNode(Part().Seg("Info"), "Header"))];
+        KVMigration[] migrations = [KVMigration.Define("v1", steps => steps.RenameField(Part().Seg("Name"), "Label").RenameNode(Part().Seg("Info"), "Header"))];
         KVMigrator.Migrate(head, migrations);
         var draft = root.Model.Overlay;
 
@@ -96,7 +96,7 @@ public class RandomMigrationTests
     {
         var builder = new KVBindBuilder<ChangedRoot>();
         builder.Field(x => x.Title);
-        builder.Migration(1, steps => steps.RenameField(KVTarget.Root.Seg("Heading"), "Title"));
+        builder.Migration("v1", steps => steps.RenameField(KVTarget.Root.Seg("Heading"), "Title"));
         var definition = builder.Build();
         var committed = new KVSnapshot { LastCommitId = Guid.NewGuid() };
         committed.Data["Heading"] = "old";
@@ -129,7 +129,7 @@ public class RandomMigrationTests
     }
 
     private static List<KVMigration> RandomMigrations(Random random) =>
-        [.. Enumerable.Range(1, random.Next(1, 4)).Select(version => KVMigration.Define(version, steps =>
+        [.. Enumerable.Range(1, random.Next(1, 4)).Select(version => KVMigration.Define($"v{version}", steps =>
         {
             for (var count = random.Next(1, 4); count > 0; count--) AddStep(steps, random.Next(10), version);
         }))];

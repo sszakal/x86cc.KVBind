@@ -10,13 +10,13 @@ namespace x86cc.KVBind.Core.Migrations;
 public static partial class KVMigrator
 {
     /// <summary>
-    /// Moves a draft that is behind the schema onto <paramref name="head"/>, the aggregate's latest snapshot,
-    /// which must already be migrated to the definition's current schema version. The draft's base stays
+    /// Moves a draft with pending migrations onto <paramref name="head"/>, the aggregate's latest snapshot,
+    /// which must already be fully migrated. The draft's base stays
     /// immutable: the base and the draft's view (base plus changes) are migrated as throwaway copies, the
     /// draft's changes are re-derived in the new layout, and they are merged with everything the head holds
     /// that the base did not (other users' commits and the migration commits alike). Every conflict is
     /// resolved with <paramref name="onConflict"/>, so the rebase completes in one call and the draft ends up
-    /// based on <paramref name="head"/>. A draft whose base is already at the head's schema version is left
+    /// based on <paramref name="head"/>. A draft whose base had the same migrations as the head is left
     /// alone (<see cref="KVDraftMigrationOutcome.AlreadyCurrent"/>); catching up on ordinary commits is the
     /// normal, interactive rebase. A rebase in progress is abandoned and redone. Change reactions do not run:
     /// conflicts on computed fields (<c>Computed()</c>) take the head's value and are not reported, so call
@@ -34,14 +34,14 @@ public static partial class KVMigrator
         ArgumentNullException.ThrowIfNull(definition);
         RequireCurrentHead(head, definition);
 
-        var run = DraftMigrationRun.Start(draft, head, definition, onConflict, key: null);
-        RunMigrations([run], definition.MigrationsByVersion);
+        var run = DraftMigrationRun.Start(draft, head, definition, onConflict, key: null, definition.MigrationList);
+        RunMigrations([run], definition.MigrationList);
         return run.Finish();
     }
 
     /// <summary>
-    /// Moves a draft that is behind the schema onto <paramref name="head"/> using an explicit migration list
-    /// (migrations newer than the draft's base, up to the head's schema version). No definition here, so no
+    /// Moves a draft with pending migrations onto <paramref name="head"/> using an explicit migration list
+    /// (those after the last one the draft's base had, up to the last one the head had). No definition here, so no
     /// inherited members are known and nothing is stripped. See
     /// <see cref="RebaseDraft(KVOverlay, KVSnapshot, KVNodeDefinition, KVConflictResolution)"/>.
     /// </summary>
@@ -55,8 +55,9 @@ public static partial class KVMigrator
         ArgumentNullException.ThrowIfNull(head);
         ArgumentNullException.ThrowIfNull(migrations);
 
-        var run = DraftMigrationRun.Start(draft, head, definition: null, onConflict, key: null);
-        RunMigrations([run], Sorted(migrations));
+        var list = new KVMigrationList(migrations);
+        var run = DraftMigrationRun.Start(draft, head, definition: null, onConflict, key: null, list);
+        RunMigrations([run], list);
         return run.Finish();
     }
 
@@ -79,9 +80,9 @@ public static partial class KVMigrator
             RequireCurrentHead(subject.Head, definition);
 
         var runs = subjects
-            .Select(subject => DraftMigrationRun.Start(subject.Draft, subject.Head, definition, onConflict, subject.Key))
+            .Select(subject => DraftMigrationRun.Start(subject.Draft, subject.Head, definition, onConflict, subject.Key, definition.MigrationList))
             .ToList();
-        return RebaseDraftsCoreAsync(runs, definition.MigrationsByVersion, cancellationToken);
+        return RebaseDraftsCoreAsync(runs, definition.MigrationList, cancellationToken);
     }
 
     /// <summary>
@@ -97,10 +98,11 @@ public static partial class KVMigrator
         ArgumentNullException.ThrowIfNull(subjects);
         ArgumentNullException.ThrowIfNull(migrations);
 
+        var list = new KVMigrationList(migrations);
         var runs = subjects
-            .Select(subject => DraftMigrationRun.Start(subject.Draft, subject.Head, definition: null, onConflict, subject.Key))
+            .Select(subject => DraftMigrationRun.Start(subject.Draft, subject.Head, definition: null, onConflict, subject.Key, list))
             .ToList();
-        return RebaseDraftsCoreAsync(runs, Sorted(migrations), cancellationToken);
+        return RebaseDraftsCoreAsync(runs, list, cancellationToken);
     }
 
     /// <summary>
@@ -182,19 +184,19 @@ public static partial class KVMigrator
     private static void RequireCurrentHead(KVSnapshot head, KVNodeDefinition definition)
     {
         ArgumentNullException.ThrowIfNull(head);
-        if (head.SchemaVersion != definition.CurrentSchemaVersion)
+        if (head.HasPendingMigrations(definition))
         {
             throw new InvalidOperationException(
-                $"The head snapshot is at schema version {head.SchemaVersion}, not the current {definition.CurrentSchemaVersion}. Migrate the snapshot first.");
+                $"The head snapshot last had the migration '{head.LastMigration ?? "(none)"}', not the newest one '{definition.LastMigration}'. Migrate the snapshot first.");
         }
     }
 
     private static async Task<IReadOnlyList<KVDraftMigrationResult>> RebaseDraftsCoreAsync(
         IReadOnlyList<DraftMigrationRun> runs,
-        KVMigration[] sorted,
+        KVMigrationList migrations,
         CancellationToken cancellationToken)
     {
-        await RunMigrationsAsync(runs, sorted, cancellationToken).ConfigureAwait(false);
+        await RunMigrationsAsync(runs, migrations, cancellationToken).ConfigureAwait(false);
         return runs.Select(run => run.Finish()).ToList();
     }
 
@@ -208,7 +210,7 @@ public static partial class KVMigrator
         private readonly KVNodeDefinition? definition;
         private readonly KVConflictResolution onConflict;
         private readonly bool abandonedRebase;
-        private readonly int fromVersion;
+        private readonly string? fromMigration;
 
         // Leaves the draft itself wrote (its value differs from the base), tracked through renames by their
         // value instance, so an edit a migration removes can be reported.
@@ -234,7 +236,7 @@ public static partial class KVMigrator
             this.onConflict = onConflict;
             this.Key = key;
             this.abandonedRebase = abandonedRebase;
-            this.fromVersion = draft.Snapshot.SchemaVersion;
+            this.fromMigration = draft.Snapshot.LastMigration;
 
             if (this.IsCurrent)
                 return;
@@ -260,36 +262,34 @@ public static partial class KVMigrator
         // The draft as if it were committed (base plus changes), in the layout of the last applied migration.
         public KVSnapshot DraftView { get; } = null!;
 
-        public int Version => this.IsCurrent ? this.fromVersion : this.DraftView.SchemaVersion;
-
-        public int TargetVersion => this.head.SchemaVersion;
-
         // The prepare phase is shown the draft's view, keyed like the draft.
         public KVMigrationSubject PrepareSubject
             => this.prepareSubject ??= new KVMigrationSubject { Key = this.Key!, Snapshot = this.DraftView };
 
-        private bool IsCurrent => this.fromVersion == this.head.SchemaVersion;
+        private bool IsCurrent => string.Equals(this.fromMigration, this.head.LastMigration, StringComparison.Ordinal);
 
         public static DraftMigrationRun Start(
             KVOverlay draft,
             KVSnapshot head,
             KVNodeDefinition? definition,
             KVConflictResolution onConflict,
-            object? key)
+            object? key,
+            KVMigrationList migrations)
         {
             ArgumentNullException.ThrowIfNull(draft);
             ArgumentNullException.ThrowIfNull(head);
             if (onConflict is not (KVConflictResolution.Ours or KVConflictResolution.Theirs))
                 throw new ArgumentOutOfRangeException(nameof(onConflict), onConflict, "Conflicts can only be resolved as Ours or Theirs.");
-            if (draft.Snapshot.SchemaVersion > head.SchemaVersion)
+            var pending = migrations.CountApplied(head.LastMigration) - migrations.CountApplied(draft.Snapshot.LastMigration);
+            if (pending < 0)
             {
                 throw new InvalidOperationException(
-                    $"The draft's base is at schema version {draft.Snapshot.SchemaVersion}, newer than the head's {head.SchemaVersion}.");
+                    $"The draft's base last had the migration '{draft.Snapshot.LastMigration}', which the head ('{head.LastMigration ?? "(none)"}') has not had yet.");
             }
 
             // A rebase in progress was started in the old layout; its review list no longer applies.
             var abandoned = false;
-            if (draft.IsRebasing && draft.Snapshot.SchemaVersion < head.SchemaVersion)
+            if (draft.IsRebasing && pending > 0)
             {
                 draft.CancelRebase();
                 abandoned = true;
@@ -298,12 +298,16 @@ public static partial class KVMigrator
             return new DraftMigrationRun(draft, head, definition, onConflict, key, abandoned);
         }
 
+        public int CountApplied(KVMigrationList migrations) => migrations.CountApplied(this.IsCurrent ? this.fromMigration : this.DraftView.LastMigration);
+
+        public int CountWanted(KVMigrationList migrations) => migrations.CountApplied(this.head.LastMigration);
+
         public void Apply(KVMigration migration, KVMigrationContext context)
         {
             var migratedBase = this.baseWork!; // set whenever a migration is pending
             var baseDelta = BuildDelta(migratedBase, migration, context, this.inheritedPrefixes);
             var draftDelta = BuildDelta(this.DraftView, migration, context, this.inheritedPrefixes);
-            this.TrackWritten(draftDelta, migratedBase, baseDelta, migration.ToVersion);
+            this.TrackWritten(draftDelta, migratedBase, baseDelta, migration.Id);
 
             migratedBase.Apply(CreateCommit(migratedBase, migration, baseDelta, MigrationUser, DateTimeOffset.UtcNow));
             this.DraftView.Apply(CreateCommit(this.DraftView, migration, draftDelta, MigrationUser, DateTimeOffset.UtcNow));
@@ -317,8 +321,8 @@ public static partial class KVMigrator
                 {
                     Key = this.Key,
                     Outcome = KVDraftMigrationOutcome.AlreadyCurrent,
-                    FromVersion = this.fromVersion,
-                    ToVersion = this.fromVersion
+                    FromMigration = this.fromMigration,
+                    ToMigration = this.fromMigration
                 };
             }
 
@@ -362,8 +366,8 @@ public static partial class KVMigrator
             {
                 Key = this.Key,
                 Outcome = KVDraftMigrationOutcome.Rebased,
-                FromVersion = this.fromVersion,
-                ToVersion = this.head.SchemaVersion,
+                FromMigration = this.fromMigration,
+                ToMigration = this.head.LastMigration,
                 ResolvedConflicts = resolved,
                 RemovedByMigration = this.removed,
                 AbandonedRebase = this.abandonedRebase
@@ -429,7 +433,7 @@ public static partial class KVMigrator
         // carries the same value instance) is tracked at its new path. One that is deleted without moving,
         // or overwritten with exactly what the base gets there (so nothing of the draft's edit is left), was
         // removed by the migration.
-        private void TrackWritten(KVDictionary delta, KVSnapshot migratedBase, KVDictionary baseDelta, int version)
+        private void TrackWritten(KVDictionary delta, KVSnapshot migratedBase, KVDictionary baseDelta, string migrationId)
         {
             if (this.written.Count == 0 || delta.Count == 0)
                 return;
@@ -442,7 +446,7 @@ public static partial class KVMigrator
                     if (KVMerge.ValueEquals(BaseValueAfter(migratedBase, baseDelta, path), replacement))
                     {
                         this.written.Remove(path);
-                        this.removed.Add(new KVDraftChangeRemoval { Path = path, Value = value, Version = version });
+                        this.removed.Add(new KVDraftChangeRemoval { Path = path, Value = value, MigrationId = migrationId });
                     }
                     else
                     {
@@ -460,7 +464,7 @@ public static partial class KVMigrator
                 if (moves.TryGetValue(value, out var targets) && targets.Count > 0)
                     this.written[targets.Dequeue()] = value;
                 else
-                    this.removed.Add(new KVDraftChangeRemoval { Path = path, Value = value, Version = version });
+                    this.removed.Add(new KVDraftChangeRemoval { Path = path, Value = value, MigrationId = migrationId });
             }
         }
     }

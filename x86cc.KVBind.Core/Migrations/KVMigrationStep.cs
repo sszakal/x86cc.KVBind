@@ -52,7 +52,7 @@ public sealed class KVMigrationFieldView
 
 // Sets a value at every matched path. By default only fills absent fields (backfill); overwrite=true also
 // replaces existing values. A computed value identical to what's already stored is skipped — the commit
-// still bumps the version (see KVCommit.MigrationToVersion), so an all-no-op backfill yields an empty delta.
+// still marks the migration as done (see KVCommit.MigrationId), so an all-no-op backfill yields an empty delta.
 internal sealed class BackfillStep(KVTarget target, Func<KVMigrationFieldView, object?> factory, bool overwrite)
     : IKVMigrationStep
 {

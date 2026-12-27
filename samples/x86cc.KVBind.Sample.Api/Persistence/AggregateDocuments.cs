@@ -136,7 +136,7 @@ public sealed class AggregateDraftDocument
 /// One draft change lost when the draft was moved onto a migrated snapshot. <see cref="Kind"/> is
 /// <c>Replaced</c> (it conflicted with a committed change, which won), <c>Reordered</c> (the draft's order of
 /// the collection at <see cref="Path"/> gave way to the committed one; the values are the item id lists) or
-/// <c>Removed</c> (a migration deleted the field). <see cref="Path"/> is in the layout of <see cref="SchemaVersion"/>.
+/// <c>Removed</c> (a migration deleted the field). <see cref="Path"/> is in the layout after <see cref="Migration"/>.
 /// </summary>
 public sealed class DraftMigrationNotice
 {
@@ -148,7 +148,8 @@ public sealed class DraftMigrationNotice
 
     public object? CommittedValue { get; set; }
 
-    public int SchemaVersion { get; set; }
+    /// <summary>The id of the last migration the draft had when the notice was made.</summary>
+    public string? Migration { get; set; }
 }
 
 /// <summary>One commit of an aggregate, with its projected change rows and the domain events it published.</summary>

@@ -22,10 +22,9 @@ public sealed class KVSnapshot
 
     public string ModifiedBy { get; set; } = string.Empty;
 
-    // Layout/schema version the persisted data conforms to. Advanced only by migration commits (see
-    // KVCommit.MigrationToVersion). Compared against the code's CurrentSchemaVersion to decide migration:
-    // less = migrate forward, equal = current, greater = data is newer than this binary (must refuse).
-    public int SchemaVersion { get; set; }
+    // The id of the last migration the data had; null when it had none. Every migration registered after it is
+    // pending. Advanced only by migration commits (see KVCommit.MigrationId); new data starts with the newest one.
+    public string? LastMigration { get; set; }
 
     public KVDictionary Data { get; set; } = new();
 
@@ -40,7 +39,7 @@ public sealed class KVSnapshot
             CreatedBy = this.CreatedBy,
             Modified = this.Modified,
             ModifiedBy = this.ModifiedBy,
-            SchemaVersion = this.SchemaVersion,
+            LastMigration = this.LastMigration,
             Data = new KVDictionary(this.Data)
         };
     }
@@ -82,9 +81,8 @@ public sealed class KVSnapshot
                 this.Data[path] = value;
         }
 
-        // A migration commit advances the schema version — even with no data changes (a pure version bump).
-        if (commit.MigrationToVersion is int migratedTo)
-            this.SchemaVersion = migratedTo;
+        if (commit.MigrationId is not null)
+            this.LastMigration = commit.MigrationId;
 
         this.LastCommitId = commit.CommitId;
         this.LastCommitTimestamp = commit.Timestamp;

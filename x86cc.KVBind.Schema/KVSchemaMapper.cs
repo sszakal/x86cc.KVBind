@@ -36,7 +36,7 @@ public static class KVSchemaMapper
         return new KVSchemaDocument
         {
             Model = modelName,
-            SchemaVersion = definition.CurrentSchemaVersion,
+            LastMigration = definition.LastMigration,
             Root = root,
         };
     }

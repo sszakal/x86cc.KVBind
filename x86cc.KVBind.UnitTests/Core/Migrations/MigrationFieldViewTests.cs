@@ -9,14 +9,14 @@ public class MigrationFieldViewTests
     [Fact]
     public void Sibling_WhenFieldIsNested_ReadsFieldUnderSameParent()
     {
-        var snapshot = new KVSnapshot { SchemaVersion = 1 };
+        var snapshot = new KVSnapshot();
         snapshot.Data["Kennels/$items"] = KVValue.FromObject(new[] { "k1" });
         snapshot.Data["Kennels/k1/First"] = "Ada";
         snapshot.Data["Kennels/k1/Last"] = "Lovelace";
 
         KVMigrator.Migrate(snapshot, new[]
         {
-            KVMigration.Define(2, m => m.Backfill(
+            KVMigration.Define("v2", m => m.Backfill(
                 KVTarget.Root.Seg("Kennels").AnyItem().Seg("Full"),
                 view => view.Sibling("First") + " " + view.Sibling("Last"))),
         });
@@ -27,12 +27,12 @@ public class MigrationFieldViewTests
     [Fact]
     public void Sibling_WhenFieldIsAtRoot_ReadsRootLevelField()
     {
-        var snapshot = new KVSnapshot { SchemaVersion = 1 };
+        var snapshot = new KVSnapshot();
         snapshot.Data["Owner"] = "Acme";
 
         KVMigrator.Migrate(snapshot, new[]
         {
-            KVMigration.Define(2, m => m.Backfill(KVTarget.Root.Seg("OwnerCopy"), view => view.Sibling("Owner"))),
+            KVMigration.Define("v2", m => m.Backfill(KVTarget.Root.Seg("OwnerCopy"), view => view.Sibling("Owner"))),
         });
 
         snapshot.Data["OwnerCopy"].Value.Should().Be("Acme");
@@ -41,12 +41,12 @@ public class MigrationFieldViewTests
     [Fact]
     public void Sibling_WhenSiblingIsAbsent_ReturnsNull()
     {
-        var snapshot = new KVSnapshot { SchemaVersion = 1 };
+        var snapshot = new KVSnapshot();
         object? observed = "sentinel";
 
         KVMigrator.Migrate(snapshot, new[]
         {
-            KVMigration.Define(2, m => m.Backfill(KVTarget.Root.Seg("Flag"), view =>
+            KVMigration.Define("v2", m => m.Backfill(KVTarget.Root.Seg("Flag"), view =>
             {
                 observed = view.Sibling("Missing");
                 return true;
