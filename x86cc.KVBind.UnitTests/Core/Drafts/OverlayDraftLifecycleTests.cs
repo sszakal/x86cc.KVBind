@@ -76,7 +76,7 @@ public class OverlayDraftLifecycleTests : KVModelTestBase
         rootNode.Title = "draft";
 
         rootNode.Title.Should().Be("draft");
-        rootNode.GetAllChanges().Changes.Should().ContainSingle(change => change.Path == "Title" && change.ChangeType == KVChangeDeltaType.Updated);
+        InlineSnapshot.Validate(KVText.Of(rootNode.GetAllChanges().Changes), "~ Title");
     }
 
     [Fact]
@@ -135,17 +135,16 @@ public class OverlayDraftLifecycleTests : KVModelTestBase
         var commit = rootNode.CreateCommit(DateTimeOffset.UtcNow);
         model.Snapshot.Apply(commit);
 
-        InlineSnapshot.Validate(
-            model.Snapshot.Data
-            .Where(pair => !pair.Key.Contains("/$", StringComparison.Ordinal) && !pair.Key.StartsWith("$", StringComparison.Ordinal))
-            .ToDictionary(pair => pair.Key, pair => pair.Value.Value, StringComparer.Ordinal),
-            """
-            Title: applied
-            Status: 13
-            General/Code: APPLIED
-            Items/11111111-1111-1111-1111-111111111111/Name: one
+        InlineSnapshot.Validate(KVText.Of(model.Snapshot.Data), """
+            General/Code: "APPLIED"
+            Items/$items: ["11111111-1111-1111-1111-111111111111","33333333-3333-3333-3333-333333333333"]
+            Items/11111111-1111-1111-1111-111111111111/$type: "ChangeSetItemNode"
             Items/11111111-1111-1111-1111-111111111111/Amount: 11
-            Items/33333333-3333-3333-3333-333333333333/Name: three
+            Items/11111111-1111-1111-1111-111111111111/Name: "one"
+            Items/33333333-3333-3333-3333-333333333333/$type: "ChangeSetItemNode"
+            Items/33333333-3333-3333-3333-333333333333/Name: "three"
+            Status: 13
+            Title: "applied"
             """);
     }
 
@@ -202,15 +201,11 @@ public class OverlayDraftLifecycleTests : KVModelTestBase
 
         var delta = source.GetAllChanges();
 
-        InlineSnapshot.Validate(delta, """
-            Changes:
-              - Path: General/Code
-                ChangeType: Updated
-              - Path: Items/11111111-1111-1111-1111-111111111111
-                ChangeType: Removed
-              - Path: Items/22222222-2222-2222-2222-222222222222
-              - Path: Title
-                ChangeType: Updated
+        InlineSnapshot.Validate(KVText.Of(delta.Changes), """
+            ~ General/Code
+            - Items/11111111-1111-1111-1111-111111111111
+            + Items/22222222-2222-2222-2222-222222222222
+            ~ Title
             """);
     }
 
@@ -225,7 +220,7 @@ public class OverlayDraftLifecycleTests : KVModelTestBase
         source.Patch(KVPatchOperation.Unset("/Title"));
 
         source.Title.Should().BeNull();
-        source.GetAllChanges().Changes.Should().ContainSingle(change => change.Path == "Title" && change.ChangeType == KVChangeDeltaType.Removed);
+        InlineSnapshot.Validate(KVText.Of(source.GetAllChanges().Changes), "- Title");
     }
 
     [Fact]

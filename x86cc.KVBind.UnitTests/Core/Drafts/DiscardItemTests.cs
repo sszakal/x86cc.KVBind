@@ -1,4 +1,5 @@
 using AwesomeAssertions;
+using Meziantou.Framework.InlineSnapshotTesting;
 using x86cc.KVBind.Core;
 using x86cc.KVBind.Core.Model;
 using x86cc.KVBind.UnitTests.Core.Binding;
@@ -68,7 +69,7 @@ public class DiscardItemTests
 
         root.Patch(KVPatchOperation.Discard("/Parts/a"));
 
-        root.Model.Overlay.Changes.Should().NotContainKey("Parts/$items");
+        InlineSnapshot.Validate(KVText.Of(root.Model.Overlay.Changes), "Total: 2 (Decimal)");
         root.GetAllChanges().Changes.Should().BeEmpty();
     }
 
@@ -80,7 +81,10 @@ public class DiscardItemTests
 
         var result = root.Patch(KVPatchOperation.Discard("/Parts/b"));
 
-        result.Changes.Should().Contain(c => c.Path == "Parts/b" && c.ChangeType == KVChangeDeltaType.Added);
+        InlineSnapshot.Validate(KVText.Of(result.Changes), """
+            + Parts/b
+            ~ Total: 1 (Decimal) → 2 (Decimal)
+            """);
     }
 
     // Committed parts with the given ids (each named after its id, cost 1), as a fresh draft.

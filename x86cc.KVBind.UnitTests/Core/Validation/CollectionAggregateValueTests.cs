@@ -1,5 +1,6 @@
 using System.Globalization;
 using AwesomeAssertions;
+using Meziantou.Framework.InlineSnapshotTesting;
 using x86cc.KVBind.Core;
 
 namespace x86cc.KVBind.UnitTests.Core;
@@ -119,7 +120,7 @@ public class CollectionAggregateValueTests : KVModelTestBase
         model.Lines.Create().Count = 5;
         model.CommitSetup();
 
-        model.Validate().Errors.Should().ContainSingle().Which.Code.Should().Be("aggregate_less_than");
+        InlineSnapshot.Validate(KVText.Of(model.Validate().Errors), "Lines: aggregate_less_than: 'Lines' aggregate sum for 'cnt' is invalid.");
     }
 
     [Fact]

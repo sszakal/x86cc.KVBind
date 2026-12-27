@@ -1,5 +1,6 @@
 using System.Text.Json;
 using AwesomeAssertions;
+using Meziantou.Framework.InlineSnapshotTesting;
 using x86cc.KVBind.Core;
 using x86cc.KVBind.Core.Migrations;
 using x86cc.KVBind.Core.Model;
@@ -425,7 +426,7 @@ public class ComputedTests : KVModelTestBase
         var result = bound.Recompute(rebase);
 
         bound.Total.Should().Be(37m);
-        result.Changes.Should().ContainSingle(c => c.Path == "Total");
+        InlineSnapshot.Validate(KVText.Of(result.Changes), "~ Total: 27 (Decimal) → 37 (Decimal)");
     }
 
     [Fact]
@@ -442,7 +443,10 @@ public class ComputedTests : KVModelTestBase
         order.Total.Should().Be(55m);
         order.Log.Should().Equal("RecalculateTotal");
         order.PendingEvents.Should().BeEmpty();
-        result.Changes.Select(c => c.Path).Should().Contain(["Lines/a/LineTotal", "Total"]);
+        InlineSnapshot.Validate(KVText.Of(result.Changes), """
+            ~ Lines/a/LineTotal: 20 (Decimal) → 50 (Decimal)
+            ~ Total: 25 (Decimal) → 55 (Decimal)
+            """);
     }
 
     [Fact]

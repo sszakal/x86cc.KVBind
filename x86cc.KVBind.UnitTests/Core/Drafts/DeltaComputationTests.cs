@@ -1,4 +1,5 @@
 using AwesomeAssertions;
+using Meziantou.Framework.InlineSnapshotTesting;
 using x86cc.KVBind.Core;
 using x86cc.KVBind.Core.Model;
 
@@ -48,8 +49,7 @@ public class DeltaComputationTests : KVModelTestBase
         root.Items.RemoveById(item.ItemId()!);
 
         var changes = root.GetAllChanges();
-        changes.Changes.Should().ContainSingle(d => d.Path.EndsWith("/12300000-0000-0000-0000-000000000000") && d.ChangeType == KVChangeDeltaType.Removed);
-        changes.Changes.Should().NotContain(d => d.Path.Contains("Amount", StringComparison.Ordinal));
+        InlineSnapshot.Validate(KVText.Of(changes.Changes), "- Items/12300000-0000-0000-0000-000000000000");
 
         root.Items.GetById(item.ItemId()!).Should().BeNull();
     }
@@ -66,7 +66,7 @@ public class DeltaComputationTests : KVModelTestBase
         root.Patch(KVPatchOperation.Unset("/Status"));
 
         var changes = root.GetAllChanges();
-        changes.Changes.Should().ContainSingle(d => d.Path == "Status" && d.ChangeType == KVChangeDeltaType.Removed);
+        InlineSnapshot.Validate(KVText.Of(changes.Changes), "- Status");
     }
 
     [Fact]
@@ -78,8 +78,7 @@ public class DeltaComputationTests : KVModelTestBase
         item.Name = "added";
 
         var changes = root.GetAllChanges();
-        changes.Changes.Should().Contain(d => d.Path.EndsWith("/00000000-0000-0000-0000-000000000002") && d.ChangeType == KVChangeDeltaType.Added);
-        changes.Changes.Should().NotContain(d => d.Path.Contains("$", StringComparison.Ordinal));
+        InlineSnapshot.Validate(KVText.Of(changes.Changes), "+ Items/00000000-0000-0000-0000-000000000002");
     }
 
     [Fact]
@@ -96,9 +95,7 @@ public class DeltaComputationTests : KVModelTestBase
         reloadedItem.Name = "updated";
 
         var changes = root.GetAllChanges();
-        changes.Changes.Should().ContainSingle(d => d.Path.EndsWith("/Name") && d.ChangeType == KVChangeDeltaType.Updated);
-        changes.Changes.Should().NotContain(d => d.Path.Contains("$", StringComparison.Ordinal));
-        changes.Changes.Should().NotContain(d => d.Path == $"Items/{item.ItemId()}");
+        InlineSnapshot.Validate(KVText.Of(changes.Changes), "~ Items/00000000-0000-0000-0000-000000000001/Name");
     }
 
     [Fact]
@@ -109,7 +106,7 @@ public class DeltaComputationTests : KVModelTestBase
         root.Patch(KVPatchOperation.Init("/Animal", "DOG"));
 
         var changes = root.GetAllChanges();
-        changes.Changes.Should().ContainSingle(d => d.Path == "Animal" && d.ChangeType == KVChangeDeltaType.Added);
+        InlineSnapshot.Validate(KVText.Of(changes.Changes), "+ Animal");
     }
 
     [Fact]
@@ -124,7 +121,7 @@ public class DeltaComputationTests : KVModelTestBase
         root.Status = 99;
 
         var changes = root.GetAllChanges();
-        changes.Changes.Should().ContainSingle(d => d.Path == "Status" && d.ChangeType == KVChangeDeltaType.Updated);
+        InlineSnapshot.Validate(KVText.Of(changes.Changes), "~ Status");
     }
 
     [Fact]
@@ -139,7 +136,7 @@ public class DeltaComputationTests : KVModelTestBase
         root.General.Code = "NEW";
 
         var changes = root.GetAllChanges();
-        changes.Changes.Should().ContainSingle(d => d.Path == "General/Code" && d.ChangeType == KVChangeDeltaType.Updated);
+        InlineSnapshot.Validate(KVText.Of(changes.Changes), "~ General/Code");
     }
 
     [Fact]
@@ -154,6 +151,6 @@ public class DeltaComputationTests : KVModelTestBase
         root.Patch(KVPatchOperation.Init("/Animal", "CAT")); // replace type
 
         var changes = root.GetAllChanges();
-        changes.Changes.Should().ContainSingle(d => d.Path == "Animal" && d.ChangeType == KVChangeDeltaType.Updated);
+        InlineSnapshot.Validate(KVText.Of(changes.Changes), "~ Animal");
     }
 }

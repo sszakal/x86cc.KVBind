@@ -1,4 +1,5 @@
 using AwesomeAssertions;
+using Meziantou.Framework.InlineSnapshotTesting;
 using x86cc.KVBind.Core;
 using x86cc.KVBind.Core.Model;
 
@@ -38,9 +39,11 @@ public class CollectionItemsKeyTests : KVModelTestBase
 
         root.Items.Create(Id1).Name = "first";
 
-        model.Overlay.Changes.Should().ContainKey("Items/$items")
-            .WhoseValue.Should().BeOfType<KVValue<string[]>>()
-            .Which.TypedValue.Should().BeEquivalentTo(new[] { Id1.ToString("D") });
+        InlineSnapshot.Validate(KVText.Of(model.Overlay.Changes), """
+            Items/$items: ["11111111-1111-1111-1111-111111111111"]
+            Items/11111111-1111-1111-1111-111111111111/$type: "ChangeSetItemNode"
+            Items/11111111-1111-1111-1111-111111111111/Name: "first"
+            """);
     }
 
     [Fact]
@@ -128,8 +131,7 @@ public class CollectionItemsKeyTests : KVModelTestBase
 
         // No Removed/Added for the item slot — just a field-level Updated
         var changes = root.GetAllChanges().Changes;
-        changes.Should().NotContain(c => c.Path == $"Items/{Id1:D}" && c.ChangeType == KVChangeDeltaType.Removed);
-        changes.Should().Contain(c => c.Path == $"Items/{Id1:D}/Name" && c.ChangeType == KVChangeDeltaType.Updated);
+        InlineSnapshot.Validate(KVText.Of(changes), "~ Items/11111111-1111-1111-1111-111111111111/Name");
     }
 
     [Fact]
@@ -140,7 +142,7 @@ public class CollectionItemsKeyTests : KVModelTestBase
 
         var changes = root.GetAllChanges().Changes;
 
-        changes.Should().NotContain(c => c.Path.Contains("$items", StringComparison.Ordinal));
+        InlineSnapshot.Validate(KVText.Of(changes), "+ Items/11111111-1111-1111-1111-111111111111");
     }
 
     [Fact]
@@ -149,6 +151,6 @@ public class CollectionItemsKeyTests : KVModelTestBase
         var model = new KVModelRoot();
         _ = this.CreateRoot<ChangeSetTestModel>(model);
 
-        model.Overlay.Changes.Should().NotContainKey("Items/$items");
+        InlineSnapshot.Validate(KVText.Of(model.Overlay.Changes), "(nothing)");
     }
 }

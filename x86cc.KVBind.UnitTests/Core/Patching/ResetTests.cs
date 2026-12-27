@@ -1,4 +1,5 @@
 using AwesomeAssertions;
+using Meziantou.Framework.InlineSnapshotTesting;
 using x86cc.KVBind.Core;
 
 namespace x86cc.KVBind.UnitTests.Core;
@@ -93,9 +94,10 @@ public class ResetTests : KVModelTestBase
         root.Patch(KVPatchOperation.Reset("/Animals/Lizard"));
 
         var changes = root.GetAllChanges().Changes;
-        changes.Should().NotContain(d => d.Path == "Animals/Lizard" || d.Path == "Animals/$items");
-        changes.Should().ContainSingle(d => d.Path == "Animals/Lizard/Legs" && d.ChangeType == KVChangeDeltaType.Updated);
-        changes.Should().ContainSingle(d => d.Path == "Animals/Lizard/Name" && d.ChangeType == KVChangeDeltaType.Removed);
+        InlineSnapshot.Validate(KVText.Of(changes), """
+            ~ Animals/Lizard/Legs
+            - Animals/Lizard/Name
+            """);
     }
 
     [Fact]

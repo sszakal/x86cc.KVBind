@@ -1,4 +1,5 @@
 using AwesomeAssertions;
+using Meziantou.Framework.InlineSnapshotTesting;
 using x86cc.KVBind.Core;
 using x86cc.KVBind.Core.Model;
 
@@ -17,9 +18,7 @@ public class DeepGraphValidationTests : DeepGraphTestBase
 
         var validation = root.Validate();
 
-        validation.Errors.Should().ContainSingle(error =>
-            error.Path == $"{leafPath}/Animal/DogName"
-            && error.Code == "required");
+        InlineSnapshot.Validate(KVText.Of(validation.Errors), "Level1Collection/11111111-1111-1111-1111-111111111111/Level2Collection/22222222-2222-2222-2222-222222222222/Level3Collection/33333333-3333-3333-3333-333333333333/Level4Collection/44444444-4444-4444-4444-444444444444/Animal/DogName: required: 'Level1Collection/11111111-1111-1111-1111-111111111111/Level2Collection/22222222-2222-2222-2222-222222222222/Level3Collection/33333333-3333-3333-3333-333333333333/Level4Collection/44444444-4444-4444-4444-444444444444/Animal/DogName' is required.");
     }
 
     [Fact]
@@ -34,7 +33,7 @@ public class DeepGraphValidationTests : DeepGraphTestBase
 
         var validation = root.Validate();
 
-        validation.Errors.Should().NotContain(error => error.Path.StartsWith($"{leafPath}/Animal", StringComparison.Ordinal));
+        InlineSnapshot.Validate(KVText.Of(validation.Errors), "(nothing)");
     }
 
     [Fact]

@@ -1,4 +1,5 @@
 using AwesomeAssertions;
+using Meziantou.Framework.InlineSnapshotTesting;
 using x86cc.KVBind.Core;
 using x86cc.KVBind.Core.Model;
 
@@ -75,7 +76,7 @@ public class InheritanceTests
         child.Reference = "CHILD-1";
 
         var changes = child.GetAllChanges().Changes;
-        changes.Should().ContainSingle().Which.Path.Should().Be("Reference");
+        InlineSnapshot.Validate(KVText.Of(changes), "+ Reference");
 
         var commit = child.CreateCommit(DateTimeOffset.UtcNow);
         commit.Changes.Keys.Should().Contain("Reference");
@@ -110,7 +111,7 @@ public class InheritanceTests
         // Parent missing it → the inherited required field surfaces as an error (effective read participates).
         var bareParent = new KVSnapshot();
         var errors = BindChild(definition, bareParent).Validate().Errors;
-        errors.Should().Contain(e => e.Path == "MasterTerms" && e.Code == "required");
+        InlineSnapshot.Validate(KVText.Of(errors), "MasterTerms: required: 'MasterTerms' is required.");
     }
 
     [Fact]

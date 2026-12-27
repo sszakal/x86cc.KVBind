@@ -15,9 +15,9 @@ internal static class MigrationText
         {
             var old = before.Data.GetValueOrDefault(path);
             var now = after.Data.GetValueOrDefault(path);
-            if (old is null) text.Append($"\n+ {path}: {RebaseText.Value(now)}");
-            else if (now is null) text.Append($"\n- {path}: {RebaseText.Value(old)}");
-            else if (!KVMerge.ValueEquals(old, now)) text.Append($"\n~ {path}: {RebaseText.Value(old)} → {RebaseText.Value(now)}");
+            if (old is null) text.Append($"\n+ {path}: {KVText.Value(now)}");
+            else if (now is null) text.Append($"\n- {path}: {KVText.Value(old)}");
+            else if (!KVMerge.ValueEquals(old, now)) text.Append($"\n~ {path}: {KVText.Value(old)} → {KVText.Value(now)}");
         }
 
         return new SnapshotText(text.ToString());
@@ -29,7 +29,7 @@ internal static class MigrationText
         var text = new StringBuilder($"{result.Outcome}: {result.FromMigration ?? "(none)"} → {result.ToMigration ?? "(none)"}");
         if (result.AbandonedRebase) text.Append("\nAbandoned a rebase in progress");
         foreach (var conflict in result.ResolvedConflicts) RebaseText.AppendEntry(text, conflict);
-        foreach (var removal in result.RemovedByMigration) text.Append($"\nRemoved by {removal.MigrationId}: {removal.Path}: {RebaseText.Value(removal.Value)}");
+        foreach (var removal in result.RemovedByMigration) text.Append($"\nRemoved by {removal.MigrationId}: {removal.Path}: {KVText.Value(removal.Value)}");
         return new SnapshotText(text.Append('\n').Append(RebaseText.Result(draft).Text).ToString());
     }
 }

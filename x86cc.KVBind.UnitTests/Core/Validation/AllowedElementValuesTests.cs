@@ -1,5 +1,6 @@
 using System.Text.Json;
 using AwesomeAssertions;
+using Meziantou.Framework.InlineSnapshotTesting;
 using x86cc.KVBind.Core;
 using x86cc.KVBind.Core.Model;
 
@@ -100,8 +101,7 @@ public class AllowedElementValuesTests : KVModelTestBase
         root.Patch(KVPatchOperation.Set("/StatusArray", """["first","bogus"]"""));
 
         model.Overlay.Changes["StatusArray"].Value.Should().Be("""["first","bogus"]""");
-        root.Validate().Errors.Should().ContainSingle()
-            .Which.Should().BeEquivalentTo(new { Path = "StatusArray", Code = "allowed_values" });
+        InlineSnapshot.Validate(KVText.Of(root.Validate().Errors), "StatusArray: allowed_values: Value for field 'StatusArray' is not part of configured allowed values.");
     }
 
     [Fact]
@@ -140,7 +140,7 @@ public class AllowedElementValuesTests : KVModelTestBase
         root.StatusArray = null;
 
         root.StatusArray.Should().BeNull();
-        root.GetAllChanges().Changes.Should().ContainSingle(change => change.Path == "StatusArray");
+        InlineSnapshot.Validate(KVText.Of(root.GetAllChanges().Changes), "~ StatusArray");
         root.Validate().Errors.Should().BeEmpty();
     }
 
@@ -249,8 +249,7 @@ public class AllowedElementValuesTests : KVModelTestBase
 
         root.Patch(KVPatchOperation.Set("/CompensationTypes", """["manager_flat","unknown"]"""));
 
-        root.Validate().Errors.Should().ContainSingle()
-            .Which.Should().BeEquivalentTo(new { Path = "CompensationTypes", Code = "allowed_values" });
+        InlineSnapshot.Validate(KVText.Of(root.Validate().Errors), "CompensationTypes: allowed_values: Value for field 'CompensationTypes' is not part of configured allowed values.");
     }
 }
 

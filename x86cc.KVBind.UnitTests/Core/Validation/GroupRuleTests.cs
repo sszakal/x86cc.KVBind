@@ -1,4 +1,5 @@
 using AwesomeAssertions;
+using Meziantou.Framework.InlineSnapshotTesting;
 using x86cc.KVBind.Core;
 
 namespace x86cc.KVBind.UnitTests.Core;
@@ -15,12 +16,7 @@ public class GroupRuleTests : KVModelTestBase
 
         var errors = model.Validate().Errors;
 
-        errors.Should().ContainSingle().Which.Should().BeEquivalentTo(new
-        {
-            Path = "Details/Name",
-            Code = "max_length",
-            Message = "'Details/Name' must be at most 5 characters."
-        });
+        InlineSnapshot.Validate(KVText.Of(errors), "Details/Name: max_length: 'Details/Name' must be at most 5 characters.");
     }
 
     [Theory]
@@ -75,7 +71,7 @@ public class GroupRuleTests : KVModelTestBase
 
         var errors = model.Validate().Errors;
 
-        errors.Should().ContainSingle().Which.Should().BeEquivalentTo(new { Path = "Title", Code = "required" });
+        InlineSnapshot.Validate(KVText.Of(errors), "Title: required: 'Title' is required.");
     }
 
     [Fact]
@@ -94,7 +90,7 @@ public class GroupRuleTests : KVModelTestBase
 
         var errors = model.Validate().Errors;
 
-        errors.Should().ContainSingle().Which.Should().BeEquivalentTo(new { Path = "Count", Code = "too_many", Message = "Count is too high." });
+        InlineSnapshot.Validate(KVText.Of(errors), "Count: too_many: Count is too high.");
     }
 
     [Fact]

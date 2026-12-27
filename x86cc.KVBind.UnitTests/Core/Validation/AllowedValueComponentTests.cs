@@ -37,9 +37,9 @@ public class AllowedValueComponentTests : KVModelTestBase
         rootNode.CommitSetup();
         rootNode.Patch(KVPatchOperation.Set("/CompensationType", "assistant_hourly"));
 
-        model.Snapshot.Data.Should().NotContainKey("CompensationType");
+        InlineSnapshot.Validate(KVText.Of(model.Snapshot.Data), "(nothing)");
 
-        rootNode.GetAllChanges().Changes.Should().Contain(change => change.Path == "CompensationType");
+        InlineSnapshot.Validate(KVText.Of(rootNode.GetAllChanges().Changes), "+ CompensationType");
         rootNode.CompensationType.Should().Be(CompensationEmployeeType.Assistant);
 
         InlineSnapshot.Validate(model.Overlay.Changes.ToDictionary(pair => pair.Key, pair => pair.Value.Value, StringComparer.Ordinal), """
@@ -98,7 +98,7 @@ public class AllowedValueComponentTests : KVModelTestBase
         rootNode.CommitSetup();
         var validation = rootNode.Validate();
 
-        validation.Errors.Should().NotContain(error => error.Path == "CompensationType" && error.Code == "allowed_values");
+        InlineSnapshot.Validate(KVText.Of(validation.Errors), "(nothing)");
     }
 }
 

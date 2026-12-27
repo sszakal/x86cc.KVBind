@@ -1,4 +1,5 @@
 using AwesomeAssertions;
+using Meziantou.Framework.InlineSnapshotTesting;
 using x86cc.KVBind.Core;
 using x86cc.KVBind.Core.Model;
 using x86cc.KVBind.UnitTests.Core.Binding;
@@ -26,9 +27,14 @@ public class PatchChangeSetTests : KVModelTestBase
         var r1 = root.Patch(KVPatchOperation.Set("/Name", "a"));
         var r2 = root.Patch(KVPatchOperation.Set("/Amount", 1m));
 
-        r1.Changes.Select(c => c.Path).Should().Equal("Name");
-        r2.Changes.Select(c => c.Path).Should().Equal("Amount");
-        root.GetAllChanges().Changes.Select(c => c.Path).Should().BeEquivalentTo("Name", "Amount");
+        InlineSnapshot.Validate(KVText.Of(r1.Changes), """
+            + Name: "a"
+            """);
+        InlineSnapshot.Validate(KVText.Of(r2.Changes), "+ Amount: 1 (Decimal)");
+        InlineSnapshot.Validate(KVText.Of(root.GetAllChanges().Changes), """
+            + Amount
+            + Name
+            """);
     }
 
     [Fact]
@@ -44,8 +50,11 @@ public class PatchChangeSetTests : KVModelTestBase
 
         var result = root.Patch(KVPatchOperation.Set("/Amount", 5m));
 
-        result.Changes.Select(c => c.Path).Should().Equal("Amount");
-        root.GetAllChanges().Changes.Select(c => c.Path).Should().BeEquivalentTo("Name", "Amount");
+        InlineSnapshot.Validate(KVText.Of(result.Changes), "+ Amount: 5 (Decimal)");
+        InlineSnapshot.Validate(KVText.Of(root.GetAllChanges().Changes), """
+            + Amount
+            + Name
+            """);
     }
 
     [Fact]
@@ -54,11 +63,11 @@ public class PatchChangeSetTests : KVModelTestBase
         var root = this.CreateRoot<JpvRoot>();
         root.Patch(KVPatchOperation.Set("/Name", "a"));
 
-        var change = root.Patch(KVPatchOperation.Set("/Name", "b")).Changes.Should().ContainSingle().Subject;
+        var result = root.Patch(KVPatchOperation.Set("/Name", "b"));
 
-        change.ChangeType.Should().Be(KVChangeDeltaType.Updated);
-        change.OldValue.Should().Be("a");
-        change.NewValue.Should().Be("b");
+        InlineSnapshot.Validate(KVText.Of(result.Changes), """
+            ~ Name: "a" → "b"
+            """);
     }
 
     [Fact]
@@ -68,9 +77,10 @@ public class PatchChangeSetTests : KVModelTestBase
         root.Patch(KVPatchOperation.Set("/Name", "a"));
 
         var result = root.Patch(KVPatchOperation.Set("/Name", "b"), KVPatchOperation.Set("/Name", "c"));
-        var change = result.Changes.Should().ContainSingle().Subject;
-        change.OldValue.Should().Be("a");
-        change.NewValue.Should().Be("c");
+
+        InlineSnapshot.Validate(KVText.Of(result.Changes), """
+            ~ Name: "a" → "c"
+            """);
 
         root.Patch(KVPatchOperation.Set("/Name", "d"), KVPatchOperation.Set("/Name", "c")).Changes
             .Should().BeEmpty("written back to the value it had before the patch");
@@ -86,7 +96,9 @@ public class PatchChangeSetTests : KVModelTestBase
         root.Patch(KVPatchOperation.Set("/Amount", 1m));
         CommitSetup(model);
 
-        result.Changes.Select(c => c.Path).Should().Equal("Name");
+        InlineSnapshot.Validate(KVText.Of(result.Changes), """
+            + Name: "a"
+            """);
     }
 
     [Fact]
@@ -97,11 +109,12 @@ public class PatchChangeSetTests : KVModelTestBase
 
         var result = root.Patch(KVPatchOperation.Set("/Parts/p/Detail/Parts/p-1/Detail/Parts/p-1-1/Cost", 5m));
 
-        result.Changes.Select(c => c.Path).Should().Equal(
-            "Parts/p/Detail/Parts/p-1/Detail/Parts/p-1-1/Cost",
-            "Parts/p/Detail/Parts/p-1/Detail/Subtotal",
-            "Parts/p/Detail/Subtotal",
-            "Total");
+        InlineSnapshot.Validate(KVText.Of(result.Changes), """
+            ~ Parts/p/Detail/Parts/p-1/Detail/Parts/p-1-1/Cost: 1 (Decimal) → 5 (Decimal)
+            ~ Parts/p/Detail/Parts/p-1/Detail/Subtotal: 1 (Decimal) → 5 (Decimal)
+            ~ Parts/p/Detail/Subtotal: 2 (Decimal) → 6 (Decimal)
+            ~ Total: 3 (Decimal) → 7 (Decimal)
+            """);
     }
 
     [Fact]
@@ -115,7 +128,10 @@ public class PatchChangeSetTests : KVModelTestBase
             KVPatchOperation.Set("/Parts/q/Cost", 2m));
 
         // The item's fields are part of its Added entry. Total is new too: it was never stored before.
-        result.Changes.Select(c => (c.Path, c.ChangeType)).Should().BeEquivalentTo([("Parts/q", KVChangeDeltaType.Added), ("Total", KVChangeDeltaType.Added)]);
+        InlineSnapshot.Validate(KVText.Of(result.Changes), """
+            + Parts/q
+            + Total: 2 (Decimal)
+            """);
     }
 
     [Fact]
@@ -126,8 +142,10 @@ public class PatchChangeSetTests : KVModelTestBase
 
         var result = root.Patch(KVPatchOperation.Remove("/Parts/p"));
 
-        result.Changes.Should().Contain(c => c.Path == "Parts/p" && c.ChangeType == KVChangeDeltaType.Removed);
-        result.Changes.Should().NotContain(c => c.Path.StartsWith("Parts/p/", StringComparison.Ordinal));
+        InlineSnapshot.Validate(KVText.Of(result.Changes), """
+            - Parts/p
+            ~ Total: 2 (Decimal) → 0 (Decimal)
+            """);
     }
 
     // An item added and removed again in one patch never existed for the caller: nothing is reported.
@@ -142,7 +160,7 @@ public class PatchChangeSetTests : KVModelTestBase
             KVPatchOperation.Set("/Parts/x/Name", "a"),
             KVPatchOperation.Remove("/Parts/x"));
 
-        result.Changes.Should().NotContain(c => c.Path.StartsWith("Parts/x", StringComparison.Ordinal));
+        InlineSnapshot.Validate(KVText.Of(result.Changes), "(nothing)");
     }
 
     // A discarded (or reset) subtree is one entry; earlier writes of the same patch beneath it are gone.
@@ -159,8 +177,7 @@ public class PatchChangeSetTests : KVModelTestBase
             KVPatchOperation.Set("/Parts/p/Name", "changed"),
             KVPatchOperation.Discard("/Parts/p"));
 
-        result.Changes.Should().NotContain(c => c.Path == "Parts/p/Name");
-        result.Changes.Should().ContainSingle(c => c.Path == "Parts/p").Which.ChangeType.Should().Be(KVChangeDeltaType.Updated);
+        InlineSnapshot.Validate(KVText.Of(result.Changes), "~ Parts/p");
         root.Parts.GetById("p")!.Name.Should().Be("p");
     }
 
@@ -174,8 +191,10 @@ public class PatchChangeSetTests : KVModelTestBase
         var result = root.Patch(KVPatchOperation.Discard("/Parts/p"));
 
         root.Parts.GetById("p").Should().BeNull();
-        result.Changes.Should().ContainSingle(c => c.Path.StartsWith("Parts/p", StringComparison.Ordinal))
-            .Which.ChangeType.Should().Be(KVChangeDeltaType.Removed);
+        InlineSnapshot.Validate(KVText.Of(result.Changes), """
+            - Parts/p
+            ~ Total: 1 (Decimal) → 0 (Decimal)
+            """);
     }
 
     // Sequences are compared by content, not by reference.

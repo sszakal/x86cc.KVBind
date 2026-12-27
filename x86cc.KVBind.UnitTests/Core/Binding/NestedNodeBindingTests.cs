@@ -1,4 +1,5 @@
 using AwesomeAssertions;
+using Meziantou.Framework.InlineSnapshotTesting;
 using x86cc.KVBind.Core;
 using x86cc.KVBind.Core.Model;
 
@@ -36,9 +37,10 @@ public class NestedNodeBindingTests : KVModelTestBase
 
         var dog = root.Animal.Should().BeOfType<DogNestedNode>().Subject;
         dog.ItemType().Should().Be("DOG");
-        root.Model.Overlay.TryGet("Animal/$type", out var typeVal).Should().BeTrue();
-        typeVal!.Value.Should().Be("DOG");
-        root.GetAllChanges().Changes.Should().ContainSingle(change => change.Path == "Animal" && change.ChangeType == KVChangeDeltaType.Added);
+        InlineSnapshot.Validate(KVText.Of(root.Model.Overlay.Changes), """
+            Animal/$type: "DOG"
+            """);
+        InlineSnapshot.Validate(KVText.Of(root.GetAllChanges().Changes), "+ Animal");
     }
 
     [Fact]
@@ -81,7 +83,7 @@ public class NestedNodeBindingTests : KVModelTestBase
         root.Patch(KVPatchOperation.Init("/Animal", "DOG"));
 
         root.Animal.Should().BeOfType<DogNestedNode>();
-        root.GetAllChanges().Changes.Should().ContainSingle(change => change.Path == "Animal" && change.ChangeType == KVChangeDeltaType.Updated);
+        InlineSnapshot.Validate(KVText.Of(root.GetAllChanges().Changes), "~ Animal");
 
         root.ClearDraft();
 
@@ -102,7 +104,7 @@ public class NestedNodeBindingTests : KVModelTestBase
         root.Patch(KVPatchOperation.Drop("/Animal"));
 
         root.Animal.Should().BeNull();
-        root.GetAllChanges().Changes.Should().ContainSingle(change => change.Path == "Animal" && change.ChangeType == KVChangeDeltaType.Removed);
+        InlineSnapshot.Validate(KVText.Of(root.GetAllChanges().Changes), "- Animal");
 
         root.ClearDraft();
 
@@ -133,7 +135,7 @@ public class NestedNodeBindingTests : KVModelTestBase
 
         var validation = root.Validate();
 
-        validation.Errors.Should().ContainSingle(error => error.Path == "Animal/DogName" && error.Code == "required");
+        InlineSnapshot.Validate(KVText.Of(validation.Errors), "Animal/DogName: required: 'Animal/DogName' is required.");
     }
 }
 
@@ -247,9 +249,7 @@ public class RecursiveNestedNodeTests
         var changes = root.GetAllChanges().Changes;
 
         // The whole "Root" subtree is new → single Added delta, not individual fields
-        changes.Should().ContainSingle(c => c.Path == "Root" && c.ChangeType == KVChangeDeltaType.Added);
-        changes.Should().NotContain(c => c.Path == "Root/Value");
-        changes.Should().NotContain(c => c.Path == "Root/Child");
+        InlineSnapshot.Validate(KVText.Of(changes), "+ Root");
     }
 
     [Fact]
@@ -284,8 +284,7 @@ public class RecursiveNestedNodeTests
         var changes = root.GetAllChanges().Changes;
 
         // Root is already committed — only Root/Child is new
-        changes.Should().Contain(c => c.Path == "Root/Child" && c.ChangeType == KVChangeDeltaType.Added);
-        changes.Should().NotContain(c => c.Path == "Root");
+        InlineSnapshot.Validate(KVText.Of(changes), "+ Root/Child");
     }
 
     [Fact]

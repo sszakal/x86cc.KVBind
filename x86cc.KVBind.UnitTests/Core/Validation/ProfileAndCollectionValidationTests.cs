@@ -1,4 +1,5 @@
 using AwesomeAssertions;
+using Meziantou.Framework.InlineSnapshotTesting;
 using x86cc.KVBind.Core;
 
 namespace x86cc.KVBind.UnitTests.Core;
@@ -57,7 +58,7 @@ public class ProfileAndCollectionValidationTests : KVModelTestBase
         model.CommitSetup();
         var validation = model.Validate();
 
-        validation.Errors.Should().Contain(error => error.Path == "Name" && error.Code == "max_length");
+        InlineSnapshot.Validate(KVText.Of(validation.Errors), "Name: max_length: 'Name' must be at most 5 characters.");
     }
 
     [Fact]
@@ -70,7 +71,7 @@ public class ProfileAndCollectionValidationTests : KVModelTestBase
         model.CommitSetup();
         var validation = model.Validate();
 
-        validation.Errors.Should().NotContain(error => error.Path == "Name");
+        InlineSnapshot.Validate(KVText.Of(validation.Errors), "(nothing)");
     }
 
     [Fact]
@@ -88,7 +89,10 @@ public class ProfileAndCollectionValidationTests : KVModelTestBase
         model.CommitSetup();
         var validation = model.Validate();
 
-        validation.Errors.Should().Contain(error => error.Path == "Items" && error.Code == "max_count");
+        InlineSnapshot.Validate(KVText.Of(validation.Errors), """
+            Items: max_count: 'Items' collection must contain at most 2 item(s).
+            Items: aggregate_less_than_or_equal: 'Items' aggregate sum for 'Amount' is invalid.
+            """);
     }
 
     [Fact]
@@ -119,7 +123,7 @@ public class ProfileAndCollectionValidationTests : KVModelTestBase
         var batch = model.Patch(KVPatchOperation.Set($"/Items/{itemId}/Amount", 120m));
 
         var validation = batch.Validate();
-        validation.Errors.Should().Contain(error => error.Path == "Items" && error.Code == "aggregate_less_than_or_equal");
+        InlineSnapshot.Validate(KVText.Of(validation.Errors), "Items: aggregate_less_than_or_equal: 'Items' aggregate sum for 'Amount' is invalid.");
     }
 }
 

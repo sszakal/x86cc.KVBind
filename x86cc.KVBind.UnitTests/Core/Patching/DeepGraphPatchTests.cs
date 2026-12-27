@@ -1,4 +1,5 @@
 using AwesomeAssertions;
+using Meziantou.Framework.InlineSnapshotTesting;
 using x86cc.KVBind.Core;
 using x86cc.KVBind.Core.Model;
 
@@ -24,7 +25,7 @@ public class DeepGraphPatchTests : DeepGraphTestBase
         var leaf = GetDeepLeaf(root);
         leaf.LeafField.Should().Be("leaf-from-patch");
         leaf.Animal.Should().BeOfType<DeepDogNode>().Subject.DogName.Should().Be("Rex");
-        result.Changes.Should().Contain(change => change.Path == Level1Path && change.ChangeType == KVChangeDeltaType.Added);
+        InlineSnapshot.Validate(KVText.Of(result.Changes), "+ Level1Collection/11111111-1111-1111-1111-111111111111");
     }
 
     [Fact]
@@ -43,7 +44,7 @@ public class DeepGraphPatchTests : DeepGraphTestBase
         var level1 = root.Level1Collection.GetById(TestIds.Level1Text);
         level1.Should().NotBeNull();
         level1.Level2Collection.GetById(TestIds.Level2Text).Should().BeNull();
-        root.GetAllChanges().Changes.Should().ContainSingle(change => change.Path == Level2Path && change.ChangeType == KVChangeDeltaType.Removed);
+        InlineSnapshot.Validate(KVText.Of(root.GetAllChanges().Changes), "- Level1Collection/11111111-1111-1111-1111-111111111111/Level2Collection/22222222-2222-2222-2222-222222222222");
     }
 
     [Fact]

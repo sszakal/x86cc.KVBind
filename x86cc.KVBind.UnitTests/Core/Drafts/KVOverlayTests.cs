@@ -1,5 +1,6 @@
 using System.Text.Json;
 using AwesomeAssertions;
+using Meziantou.Framework.InlineSnapshotTesting;
 using x86cc.KVBind.Core.Model;
 
 namespace x86cc.KVBind.UnitTests.Core;
@@ -14,7 +15,7 @@ public class KVOverlayTests
         overlay.Remove("Orders/uuid1");
 
         overlay.HasRemovedPath("Orders/uuid1").Should().BeTrue();
-        overlay.Changes.Should().ContainKey("Orders/uuid1").WhoseValue.Should().Be(KVValue.Tombstone);
+        InlineSnapshot.Validate(KVText.Of(overlay.Changes), "Orders/uuid1: (deleted)");
     }
 
     [Fact]
@@ -48,9 +49,7 @@ public class KVOverlayTests
 
         overlay.Remove("Orders/uuid1");
 
-        overlay.Changes.Should().ContainKey("Orders/uuid1").WhoseValue.Should().Be(KVValue.Tombstone);
-        overlay.Changes.Should().NotContainKey("Orders/uuid1/Amount");
-        overlay.Changes.Should().NotContainKey("Orders/uuid1/Name");
+        InlineSnapshot.Validate(KVText.Of(overlay.Changes), "Orders/uuid1: (deleted)");
     }
 
     [Fact]
@@ -122,7 +121,7 @@ public class KVOverlayTests
         overlay.Discard("Orders/uuid1");
 
         overlay.IsRemoved("Orders/uuid1").Should().BeFalse();
-        overlay.Changes.Should().NotContainKey("Orders/uuid1");
+        InlineSnapshot.Validate(KVText.Of(overlay.Changes), "(nothing)");
     }
 
     [Fact]
@@ -149,8 +148,10 @@ public class KVOverlayTests
         var json = JsonSerializer.Serialize(commit);
         var deserialized = JsonSerializer.Deserialize<KVCommit>(json)!;
 
-        deserialized.Changes.Should().ContainKey("Title").WhoseValue.Should().NotBe(KVValue.Tombstone);
-        deserialized.Changes.Should().ContainKey("Orders/uuid1").WhoseValue.Should().Be(KVValue.Tombstone);
+        InlineSnapshot.Validate(KVText.Of(deserialized.Changes), """
+            Orders/uuid1: (deleted)
+            Title: "hello"
+            """);
     }
 
     [Fact]
@@ -161,13 +162,15 @@ public class KVOverlayTests
         setup.Set("Orders/uuid1/Amount", new KVValue<decimal>(10m));
         setup.Set("Orders/uuid1/Name", new KVValue<string>("item"));
         snapshot.Apply(setup.ToCommit(DateTimeOffset.UtcNow));
-        snapshot.Data.Should().ContainKey("Orders/uuid1/Amount");
+        InlineSnapshot.Validate(KVText.Of(snapshot.Data), """
+            Orders/uuid1/Amount: 10 (Decimal)
+            Orders/uuid1/Name: "item"
+            """);
 
         var overlay = KVOverlay.Create(snapshot.Clone(), "test");
         overlay.Remove("Orders/uuid1");
         snapshot.Apply(overlay.ToCommit(DateTimeOffset.UtcNow));
 
-        snapshot.Data.Should().NotContainKey("Orders/uuid1/Amount");
-        snapshot.Data.Should().NotContainKey("Orders/uuid1/Name");
+        InlineSnapshot.Validate(KVText.Of(snapshot.Data), "(nothing)");
     }
 }

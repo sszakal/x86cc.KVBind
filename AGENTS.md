@@ -22,7 +22,7 @@
 
 - Tests use xUnit and AwesomeAssertions.
 - Several tests use `Meziantou.Framework.InlineSnapshotTesting`; snapshot serialization is configured in `x86cc.KVBind.UnitTests/AssemblyInitializer.cs`.
-- Where a test checks a whole result, show it as an inline snapshot through a text made for it: `RebaseText.Review`/`Result` (rebase), `MigrationText.Changes`/`Draft` (migrations). The default serializer leaves out enum members whose value is 0 and shows a deletion as `{}`. Keep plain assertions for exceptions, single values and theories. Read a generated snapshot line by line before accepting it.
+- Where a test checks a whole result, show it as an inline snapshot through a text made for it: `KVText.Of` (stored data, change lists, validation errors), `RebaseText.Review`/`Result` (rebase), `MigrationText.Changes`/`Draft` (migrations). Give items fixed ids there. The default serializer leaves out enum members whose value is 0 and shows a deletion as `{}`. Keep plain assertions for exceptions, single values and theories. Read a generated snapshot line by line before accepting it.
 - Prefer adding focused tests near the relevant area: `Core/Binding`, `Core/Drafts`, `Core/Patching`, `Core/Reactions`, `Core/Validation`, or `SourceGenerator`.
 
 ## KVBind Conventions

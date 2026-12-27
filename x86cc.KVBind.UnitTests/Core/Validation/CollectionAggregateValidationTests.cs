@@ -1,4 +1,5 @@
 using AwesomeAssertions;
+using Meziantou.Framework.InlineSnapshotTesting;
 using x86cc.KVBind.Core;
 
 namespace x86cc.KVBind.UnitTests.Core;
@@ -91,7 +92,7 @@ public class CollectionAggregateValidationTests : KVModelTestBase
         _ = model.Lines.Create();
         model.CommitSetup();
 
-        model.Validate().Errors.Should().ContainSingle(error => error.Code == "aggregate_less_than_or_equal");
+        InlineSnapshot.Validate(KVText.Of(model.Validate().Errors), "Lines: aggregate_less_than_or_equal: 'Lines' aggregate sum for 'Amount' is invalid.");
 
         model.Lines.RemoveById(model.Lines.GetItemId(removed));
 
@@ -132,7 +133,10 @@ public class CollectionAggregateValidationTests : KVModelTestBase
         var model = this.CreateRoot<AggregateValidationModel>();
         model.CommitSetup();
 
-        model.Validate().Errors.Select(error => error.Code).Should().BeEquivalentTo("not_empty", "min_count");
+        InlineSnapshot.Validate(KVText.Of(model.Validate().Errors), """
+            Lines: not_empty: 'Lines' collection cannot be empty.
+            Lines: min_count: 'Lines' collection must contain at least 2 item(s).
+            """);
     }
 
     [Fact]

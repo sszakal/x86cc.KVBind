@@ -93,10 +93,29 @@ public class FieldBindingTests : KVModelTestBase
         rootNode.ArrayOfEnums = arrayOfEnums;
         rootNode.ArrayOfSmartEnums = arrayOfSmartEnums;
 
-        model.Overlay.Changes.Should().ContainKey("BooleanField").WhoseValue.Should().Be(true);
-        model.Overlay.Changes.Should().ContainKey("StringField").WhoseValue.Should().Be("notes");
-        model.Overlay.Changes.Should().ContainKey("StructField").WhoseValue.Should().Be(structValue);
-        model.Overlay.Changes.Should().ContainKey("ArrayOfSmartEnums").WhoseValue.Value.Should().BeEquivalentTo(arrayOfSmartEnums);
+        InlineSnapshot.Validate(KVText.Of(model.Overlay.Changes), """
+            ArrayOfDates: ["2026-04-16T11:30:45Z","2026-04-15T11:31:45Z","2027-04-15T11:30:45Z"] (DateTime[])
+            ArrayOfEnums: [0,2] (FieldChoice[])
+            ArrayOfInts: [1,2,3] (Int32[])
+            ArrayOfSmartEnums: [{"Id":"first","Label":"First"},{"Id":"third","Label":"Third"}] (SmartEnum[])
+            ArrayOfStrings: ["1","2","3"]
+            BooleanField: true
+            CharField: "A" (Char)
+            DateOnlyField: "2026-04-15" (DateOnly)
+            DateTimeField: "2026-04-15T11:30:45Z" (DateTime)
+            DateTimeOffsetField: "2026-04-15T11:30:45+02:00" (DateTimeOffset)
+            DecimalField: 6.125 (Decimal)
+            DoubleField: 5.25 (Double)
+            EnumField: 1 (FieldChoice)
+            FloatField: 4.5 (Single)
+            GuidField: "f38c4671-bb96-481b-9546-6280291e7671" (Guid)
+            IntField: 3
+            SmartEnumField: "second"
+            StringField: "notes"
+            StructField: {"UnsignedIntField":7,"LongIntField":77} (StructTestModel)
+            TimeOnlyField: "18:42:09" (TimeOnly)
+            TimespanField: "01:35:00" (TimeSpan)
+            """);
     }
 
     [Fact]

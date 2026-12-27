@@ -103,10 +103,16 @@ public class CollectionBindingTests : KVModelTestBase
         model.CollectionKey2.GetById(secondId)!.Field1.Should().Be("B1");
         model.CollectionKey2.GetById(secondId)!.Field2.Should().Be("B2");
 
-        data.Overlay.Changes.Should().ContainKey("CollectionKey1/11111111-1111-1111-1111-111111111111/Field1").WhoseValue.Should().Be("A1");
-        data.Overlay.Changes.Should().ContainKey("CollectionKey1/11111111-1111-1111-1111-111111111111/Field2").WhoseValue.Should().Be("A2");
-        data.Overlay.Changes.Should().ContainKey("CollectionKey2/22222222-2222-2222-2222-222222222222/Field1").WhoseValue.Should().Be("B1");
-        data.Overlay.Changes.Should().ContainKey("CollectionKey2/22222222-2222-2222-2222-222222222222/Field2").WhoseValue.Should().Be("B2");
+        InlineSnapshot.Validate(KVText.Of(data.Overlay.Changes), """
+            CollectionKey1/$items: ["11111111-1111-1111-1111-111111111111"]
+            CollectionKey1/11111111-1111-1111-1111-111111111111/$type: "FieldGroupNode"
+            CollectionKey1/11111111-1111-1111-1111-111111111111/Field1: "A1"
+            CollectionKey1/11111111-1111-1111-1111-111111111111/Field2: "A2"
+            CollectionKey2/$items: ["22222222-2222-2222-2222-222222222222"]
+            CollectionKey2/22222222-2222-2222-2222-222222222222/$type: "FieldGroupNode"
+            CollectionKey2/22222222-2222-2222-2222-222222222222/Field1: "B1"
+            CollectionKey2/22222222-2222-2222-2222-222222222222/Field2: "B2"
+            """);
     }
 
     [Fact]
@@ -281,10 +287,25 @@ public class CollectionBindingTests : KVModelTestBase
         level2FirstItemLevel2SecondItem.Field1 = "7";
         level2FirstItemLevel2SecondItem.Field2 = "8";
 
-        model.Overlay.Changes.Should().ContainKey("Level1Collection/11111111-1111-1111-1111-111111111111/Level2Collection/33333333-3333-3333-3333-333333333333/Field1").WhoseValue.Should().Be("1");
-        model.Overlay.Changes.Should().ContainKey("Level1Collection/11111111-1111-1111-1111-111111111111/Level2Collection/44444444-4444-4444-4444-444444444444/Field2").WhoseValue.Should().Be("4");
-        model.Overlay.Changes.Should().ContainKey("Level1Collection/22222222-2222-2222-2222-222222222222/Level2Collection/55555555-5555-5555-5555-555555555555/Field1").WhoseValue.Should().Be("5");
-        model.Overlay.Changes.Should().ContainKey("Level1Collection/22222222-2222-2222-2222-222222222222/Level2Collection/66666666-6666-6666-6666-666666666666/Field2").WhoseValue.Should().Be("8");
+        InlineSnapshot.Validate(KVText.Of(model.Overlay.Changes), """
+            Level1Collection/$items: ["11111111-1111-1111-1111-111111111111","22222222-2222-2222-2222-222222222222"]
+            Level1Collection/11111111-1111-1111-1111-111111111111/$type: "NodeItemWithCollection"
+            Level1Collection/11111111-1111-1111-1111-111111111111/Level2Collection/$items: ["33333333-3333-3333-3333-333333333333","44444444-4444-4444-4444-444444444444"]
+            Level1Collection/11111111-1111-1111-1111-111111111111/Level2Collection/33333333-3333-3333-3333-333333333333/$type: "FieldGroupNode"
+            Level1Collection/11111111-1111-1111-1111-111111111111/Level2Collection/33333333-3333-3333-3333-333333333333/Field1: "1"
+            Level1Collection/11111111-1111-1111-1111-111111111111/Level2Collection/33333333-3333-3333-3333-333333333333/Field2: "2"
+            Level1Collection/11111111-1111-1111-1111-111111111111/Level2Collection/44444444-4444-4444-4444-444444444444/$type: "FieldGroupNode"
+            Level1Collection/11111111-1111-1111-1111-111111111111/Level2Collection/44444444-4444-4444-4444-444444444444/Field1: "3"
+            Level1Collection/11111111-1111-1111-1111-111111111111/Level2Collection/44444444-4444-4444-4444-444444444444/Field2: "4"
+            Level1Collection/22222222-2222-2222-2222-222222222222/$type: "NodeItemWithCollection"
+            Level1Collection/22222222-2222-2222-2222-222222222222/Level2Collection/$items: ["55555555-5555-5555-5555-555555555555","66666666-6666-6666-6666-666666666666"]
+            Level1Collection/22222222-2222-2222-2222-222222222222/Level2Collection/55555555-5555-5555-5555-555555555555/$type: "FieldGroupNode"
+            Level1Collection/22222222-2222-2222-2222-222222222222/Level2Collection/55555555-5555-5555-5555-555555555555/Field1: "5"
+            Level1Collection/22222222-2222-2222-2222-222222222222/Level2Collection/55555555-5555-5555-5555-555555555555/Field2: "6"
+            Level1Collection/22222222-2222-2222-2222-222222222222/Level2Collection/66666666-6666-6666-6666-666666666666/$type: "FieldGroupNode"
+            Level1Collection/22222222-2222-2222-2222-222222222222/Level2Collection/66666666-6666-6666-6666-666666666666/Field1: "7"
+            Level1Collection/22222222-2222-2222-2222-222222222222/Level2Collection/66666666-6666-6666-6666-666666666666/Field2: "8"
+            """);
 
         InlineSnapshot.Validate(rootNode, """
             Level1Collection:

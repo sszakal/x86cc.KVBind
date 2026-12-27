@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Xml.Serialization;
 using AwesomeAssertions;
+using Meziantou.Framework.InlineSnapshotTesting;
 using x86cc.KVBind.Core;
 using x86cc.KVBind.Core.Migrations;
 using x86cc.KVBind.Schema;
@@ -46,133 +47,151 @@ public class KVSchemaMapperTests
         field.IsNullable.Should().Be(isNullable);
     }
 
+    // Defaults and bounds are invariant text. Allowed values keep the order they were declared in. Annotations are
+    // sorted, and those that are objects are left out.
     [Fact]
-    public void Field_CarriesLabelConstraintsAndFlags()
+    public void Fields_CarryLabelsConstraintsDefaultsAllowedValuesAndAnnotations()
     {
-        var title = Field(Schema.Root, "Title");
-        title.Label.Should().Be("Policy title");
-        title.IsRequired.Should().BeTrue();
-        title.MinLength.Should().Be(3);
-        title.MaxLength.Should().Be(80);
-        title.Pattern.Should().Be("[A-Z].*");
-
-        var amount = Field(Schema.Root, "Amount");
-        amount.Min.Should().Be("0");
-        amount.Max.Should().Be("1000.5");
-        amount.IsReadOnly.Should().BeTrue();
-
-        Field(Schema.Root, "Starts").Min.Should().Be("2020-01-01");
-    }
-
-    [Fact]
-    public void Field_DefaultsAreInvariantText()
-    {
-        var count = Field(Schema.Root, "Count");
-        count.HasDefault.Should().BeTrue();
-        count.DefaultValue.Should().Be("3");
-
-        Field(Schema.Root, "Level").DefaultValue.Should().Be("Medium");
-        Field(Schema.Root, "Ratio").HasDefault.Should().BeFalse();
-    }
-
-    [Fact]
-    public void EnumField_ListsItsMembers()
-    {
-        var level = Field(Schema.Root, "Level");
-
-        level.EnumMembers.Should().Equal("Low", "Medium", "High");
-        level.IsFlags.Should().BeFalse();
-    }
-
-    [Fact]
-    public void ScalarAllowedValues_KeepDeclarationOrderLabelsAndComponents()
-    {
-        var coverage = Field(Schema.Root, "Coverage").AllowedValues!;
-
-        coverage.AppliesToElements.Should().BeFalse();
-        coverage.Options.Select(o => o.Id).Should().Equal("basic", "collision");
-        coverage.Options[0].Label.Should().Be("Basic");
-
-        var collision = coverage.Options[1];
-        collision.Template.Should().Be("Collision — {Deductible:C}");
-        collision.Placeholders.Should().ContainSingle().Which.Should().BeEquivalentTo(new
-        {
-            Name = "Deductible",
-            Label = "Deductible amount",
-            Kind = KVSchemaValueKind.Decimal,
-            IsRequired = true,
-        });
-    }
-
-    [Fact]
-    public void ElementAllowedValues_ApplyToElements()
-    {
-        var tags = Field(Schema.Root, "Tags").AllowedValues!;
-
-        tags.AppliesToElements.Should().BeTrue();
-        tags.Options.Select(o => (o.Id, o.Label)).Should().Equal(("urgent", "Urgent"), ("vip", "VIP"));
-    }
-
-    [Fact]
-    public void TokenAllowedValues_UseTheTokenAsIdAndTheSelectedLabel()
-    {
-        var level = Field(Schema.Root, "Level").AllowedValues!;
-
-        level.Options.Select(o => (o.Id, o.Label)).Should().Equal(("1", "Low"), ("2", "Medium"), ("3", "High"));
-    }
-
-    [Fact]
-    public void FieldWithoutAllowedValues_HasNone()
-    {
-        Field(Schema.Root, "Title").AllowedValues.Should().BeNull();
-    }
-
-    [Fact]
-    public void Annotations_KeepScalarsSortedAndDropObjects()
-    {
-        var annotations = Field(Schema.Root, "Title").Annotations;
-
-        annotations.Select(a => a.Key).Should().Equal("ui:control", "ui:order");
-        annotations[0].Should().BeEquivalentTo(new { Value = "text", Kind = KVSchemaValueKind.String });
-        annotations[1].Should().BeEquivalentTo(new { Value = "1", Kind = KVSchemaValueKind.Integer });
+        InlineSnapshot.Validate(Show(Schema.Root.Fields), """
+            - Key: Title
+              Label: Policy title
+              Kind: String
+              IsNullable: true
+              IsRequired: true
+              MinLength: 3
+              MaxLength: 80
+              Pattern: [A-Z].*
+              Annotations:
+                - Key: ui:control
+                  Value: text
+                  Kind: String
+                - Key: ui:order
+                  Value: 1
+                  Kind: Integer
+            - Key: Count
+              Kind: Integer
+              HasDefault: true
+              DefaultValue: 3
+            - Key: Amount
+              Kind: Decimal
+              IsNullable: true
+              IsReadOnly: true
+              Min: 0
+              Max: 1000.5
+            - Key: Ratio
+              Kind: Number
+            - Key: Active
+              Kind: Boolean
+            - Key: Starts
+              Kind: Date
+              IsNullable: true
+              Min: 2020-01-01
+            - Key: Stamp
+              Kind: DateTime
+            - Key: Level
+              Kind: Enum
+              EnumMembers:
+                - Low
+                - Medium
+                - High
+              HasDefault: true
+              DefaultValue: Medium
+              AllowedValues:
+                Options:
+                  - Id: 1
+                    Label: Low
+                  - Id: 2
+                    Label: Medium
+                  - Id: 3
+                    Label: High
+            - Key: Coverage
+              Kind: String
+              IsNullable: true
+              AllowedValues:
+                Options:
+                  - Id: basic
+                    Label: Basic
+                  - Id: collision
+                    Label: Collision
+                    Template: Collision — {Deductible:C}
+                    Placeholders:
+                      - Name: Deductible
+                        Label: Deductible amount
+                        Kind: Decimal
+                        IsRequired: true
+            - Key: Tags
+              Kind: String
+              IsArray: true
+              IsNullable: true
+              AllowedValues:
+                AppliesToElements: true
+                Options:
+                  - Id: urgent
+                    Label: Urgent
+                  - Id: vip
+                    Label: VIP
+            """);
     }
 
     [Fact]
     public void Group_IsNestedWithItsFlags()
     {
-        var group = Schema.Root.Groups.Should().ContainSingle().Subject;
-
-        group.Key.Should().Be("Holder");
-        group.Label.Should().Be("Policy holder");
-        group.IsResettable.Should().BeTrue();
-        group.Fields.Select(f => f.Key).Should().Equal("Name");
-        group.Annotations.Should().ContainSingle().Which.Value.Should().Be("section");
+        InlineSnapshot.Validate(Show(Schema.Root.Groups), """
+            - Key: Holder
+              Label: Policy holder
+              IsResettable: true
+              Fields:
+                - Key: Name
+                  Kind: String
+                  IsNullable: true
+              Annotations:
+                - Key: ui:role
+                  Value: section
+                  Kind: String
+            """);
     }
 
     [Fact]
     public void Collection_CarriesItemTypesRulesSeedsAndOperations()
     {
-        var items = Schema.Root.Collections.Should().ContainSingle().Subject;
-
-        items.Key.Should().Be("Items");
-        items.Label.Should().Be("Covered items");
-        items.MinCount.Should().Be(1);
-        items.MaxCount.Should().Be(10);
-        items.AllowedOperations.Should().Equal("ADD", "REMOVE", "RENUMBER");
-        items.Operations.Should().Equal("RENUMBER");
-        items.Seeds.Should().ContainSingle().Which.Should().BeEquivalentTo(new { ItemId = "base", TypeToken = "ITEM" });
-        items.AggregateRules.Should().ContainSingle().Which.Should().BeEquivalentTo(new
-        {
-            FieldKey = "Value",
-            Comparison = "LessThanOrEqual",
-            Threshold = 5000m,
-        });
-
-        items.ItemTypes.Select(t => t.Token).Should().Equal("ITEM", "VEHICLE");
-        var vehicle = items.ItemTypes[1].Node;
-        vehicle.Key.Should().BeEmpty();
-        vehicle.Fields.Select(f => f.Key).Should().Equal("Value", "Plate");
-        vehicle.Operations.Should().Equal("INSPECT");
+        InlineSnapshot.Validate(Show(Schema.Root.Collections), """
+            - Key: Items
+              Label: Covered items
+              MinCount: 1
+              MaxCount: 10
+              AllowedOperations:
+                - ADD
+                - REMOVE
+                - RENUMBER
+              Operations:
+                - RENUMBER
+              ItemTypes:
+                - Token: ITEM
+                  Node:
+                    Key:
+                    Fields:
+                      - Key: Value
+                        Kind: Decimal
+                - Token: VEHICLE
+                  Node:
+                    Key:
+                    Fields:
+                      - Key: Value
+                        Kind: Decimal
+                      - Key: Plate
+                        Kind: String
+                        IsNullable: true
+                    Operations:
+                      - INSPECT
+              Seeds:
+                - ItemId: base
+                  TypeToken: ITEM
+              AggregateRules:
+                - FieldKey: Value
+                  Comparison: LessThanOrEqual
+                  Threshold: 5000
+                  ErrorCode: aggregate_less_than_or_equal
+            """);
     }
 
     [Fact]
@@ -187,13 +206,26 @@ public class KVSchemaMapperTests
     [Fact]
     public void NestedNode_CarriesTypesDefaultAndRequired()
     {
-        var holder = Schema.Root.NestedNodes.Should().ContainSingle().Subject;
-
-        holder.Key.Should().Be("Payer");
-        holder.IsRequired.Should().BeTrue();
-        holder.DefaultType.Should().Be("PERSON");
-        holder.Types.Select(t => t.Token).Should().Equal("PERSON", "COMPANY");
-        holder.Types[1].Node.Fields.Should().ContainSingle().Which.Key.Should().Be("CompanyName");
+        InlineSnapshot.Validate(Show(Schema.Root.NestedNodes), """
+            - Key: Payer
+              IsRequired: true
+              DefaultType: PERSON
+              Types:
+                - Token: PERSON
+                  Node:
+                    Key:
+                    Fields:
+                      - Key: FullName
+                        Kind: String
+                        IsNullable: true
+                - Token: COMPANY
+                  Node:
+                    Key:
+                    Fields:
+                      - Key: CompanyName
+                        Kind: String
+                        IsNullable: true
+            """);
     }
 
     [Fact]
@@ -226,6 +258,11 @@ public class KVSchemaMapperTests
 
         JsonSerializer.Serialize(back).Should().Be(JsonSerializer.Serialize(Schema));
     }
+
+    // Without the empty lists. An empty AllowedOperations is shown: it allows nothing, while an absent one allows all.
+    private static SnapshotText Show(object part) => new(string.Join('\n', InlineSnapshotSettings.Default.SnapshotSerializer.Serialize(part)!
+        .Split('\n')
+        .Where(line => !line.EndsWith(": []", StringComparison.Ordinal) || line.Contains("AllowedOperations", StringComparison.Ordinal))));
 
     private static KVFieldSchema Field(KVNodeSchema node, string key) => node.Fields.Single(f => f.Key == key);
 

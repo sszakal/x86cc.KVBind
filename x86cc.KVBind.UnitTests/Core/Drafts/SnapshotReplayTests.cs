@@ -1,4 +1,5 @@
 using AwesomeAssertions;
+using Meziantou.Framework.InlineSnapshotTesting;
 using x86cc.KVBind.Core;
 using x86cc.KVBind.Core.Model;
 
@@ -20,7 +21,9 @@ public class SnapshotReplayTests : DeepGraphTestBase
 
         snapshot.Apply(Array.Empty<KVCommit>());
 
-        snapshot.Data.Should().ContainKey("Title").WhoseValue.Should().Be("Existing");
+        InlineSnapshot.Validate(KVText.Of(snapshot.Data), """
+            Title: "Existing"
+            """);
         snapshot.LastCommitId.Should().Be(Guid.Parse("22222222-2222-2222-2222-222222222222"));
         snapshot.LastCommitTimestamp.Should().Be(new DateTimeOffset(2026, 6, 1, 12, 0, 0, TimeSpan.Zero));
         snapshot.ModifiedBy.Should().Be("editor");
@@ -55,9 +58,10 @@ public class SnapshotReplayTests : DeepGraphTestBase
 
         baseSnapshot.Apply([first, second]);
 
-        baseSnapshot.Data.Should().ContainKey("Title").WhoseValue.Should().Be("Changed");
-        baseSnapshot.Data.Should().NotContainKey("Items/old/Name");
-        baseSnapshot.Data.Should().ContainKey("Items/new/Name").WhoseValue.Should().Be("New");
+        InlineSnapshot.Validate(KVText.Of(baseSnapshot.Data), """
+            Items/new/Name: "New"
+            Title: "Changed"
+            """);
         baseSnapshot.LastCommitId.Should().Be(second.CommitId);
         baseSnapshot.LastCommitTimestamp.Should().Be(second.Timestamp);
         baseSnapshot.ModifiedBy.Should().Be("editor");
@@ -86,8 +90,9 @@ public class SnapshotReplayTests : DeepGraphTestBase
         var act = () => snapshot.Apply([first, brokenSecond]);
 
         act.Should().Throw<InvalidOperationException>().WithMessage("*commit chain*");
-        snapshot.Data.Should().ContainKey("Title").WhoseValue.Should().Be("Changed");
-        snapshot.Data.Should().NotContainKey("Other");
+        InlineSnapshot.Validate(KVText.Of(snapshot.Data), """
+            Title: "Changed"
+            """);
         snapshot.LastCommitId.Should().Be(first.CommitId);
     }
 
@@ -123,8 +128,21 @@ public class SnapshotReplayTests : DeepGraphTestBase
         replayed.LastCommitId.Should().Be(model.Snapshot.LastCommitId);
         replayed.LastCommitTimestamp.Should().Be(model.Snapshot.LastCommitTimestamp);
         replayed.ModifiedBy.Should().Be(model.Snapshot.ModifiedBy);
-        replayed.Data.Should().NotContainKey($"{leafPath}/Animal/DogName");
-        replayed.Data.Should().ContainKey($"{leafPath}/Animal/CatName").WhoseValue.Should().Be("Mittens");
+        InlineSnapshot.Validate(KVText.Of(replayed.Data), """
+            Level1Collection/$items: ["11111111-1111-1111-1111-111111111111"]
+            Level1Collection/11111111-1111-1111-1111-111111111111/$type: "DeepLevel1Item"
+            Level1Collection/11111111-1111-1111-1111-111111111111/Level2Collection/$items: ["22222222-2222-2222-2222-222222222222"]
+            Level1Collection/11111111-1111-1111-1111-111111111111/Level2Collection/22222222-2222-2222-2222-222222222222/$type: "DeepLevel2Item"
+            Level1Collection/11111111-1111-1111-1111-111111111111/Level2Collection/22222222-2222-2222-2222-222222222222/Level3Collection/$items: ["33333333-3333-3333-3333-333333333333"]
+            Level1Collection/11111111-1111-1111-1111-111111111111/Level2Collection/22222222-2222-2222-2222-222222222222/Level3Collection/33333333-3333-3333-3333-333333333333/$type: "DeepLevel3Item"
+            Level1Collection/11111111-1111-1111-1111-111111111111/Level2Collection/22222222-2222-2222-2222-222222222222/Level3Collection/33333333-3333-3333-3333-333333333333/Level4Collection/$items: ["44444444-4444-4444-4444-444444444444","55555555-5555-5555-5555-555555555555"]
+            Level1Collection/11111111-1111-1111-1111-111111111111/Level2Collection/22222222-2222-2222-2222-222222222222/Level3Collection/33333333-3333-3333-3333-333333333333/Level4Collection/44444444-4444-4444-4444-444444444444/$type: "DeepLevel4Item"
+            Level1Collection/11111111-1111-1111-1111-111111111111/Level2Collection/22222222-2222-2222-2222-222222222222/Level3Collection/33333333-3333-3333-3333-333333333333/Level4Collection/44444444-4444-4444-4444-444444444444/Animal/$type: "CAT"
+            Level1Collection/11111111-1111-1111-1111-111111111111/Level2Collection/22222222-2222-2222-2222-222222222222/Level3Collection/33333333-3333-3333-3333-333333333333/Level4Collection/44444444-4444-4444-4444-444444444444/Animal/CatName: "Mittens"
+            Level1Collection/11111111-1111-1111-1111-111111111111/Level2Collection/22222222-2222-2222-2222-222222222222/Level3Collection/33333333-3333-3333-3333-333333333333/Level4Collection/44444444-4444-4444-4444-444444444444/LeafField: "leaf-2"
+            Level1Collection/11111111-1111-1111-1111-111111111111/Level2Collection/22222222-2222-2222-2222-222222222222/Level3Collection/33333333-3333-3333-3333-333333333333/Level4Collection/55555555-5555-5555-5555-555555555555/$type: "DeepLevel4Item"
+            Level1Collection/11111111-1111-1111-1111-111111111111/Level2Collection/22222222-2222-2222-2222-222222222222/Level3Collection/33333333-3333-3333-3333-333333333333/Level4Collection/55555555-5555-5555-5555-555555555555/LeafField: "sibling"
+            """);
     }
 
     [Fact]

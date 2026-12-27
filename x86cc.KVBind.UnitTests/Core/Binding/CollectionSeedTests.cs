@@ -1,4 +1,5 @@
 using AwesomeAssertions;
+using Meziantou.Framework.InlineSnapshotTesting;
 using x86cc.KVBind.Core;
 using x86cc.KVBind.Core.Model;
 
@@ -203,9 +204,10 @@ public class CollectionSeedTests : KVModelTestBase
         root.Animals.Create<Lizard>("Lizard");
 
         var changes = root.GetAllChanges().Changes;
-        changes.Should().NotContain(d => d.Path == "Animals/Lizard");
-        changes.Should().ContainSingle(d => d.Path == "Animals/Lizard/Legs" && d.ChangeType == KVChangeDeltaType.Updated);
-        changes.Should().ContainSingle(d => d.Path == "Animals/Lizard/Name" && d.ChangeType == KVChangeDeltaType.Removed);
+        InlineSnapshot.Validate(KVText.Of(changes), """
+            ~ Animals/Lizard/Legs
+            - Animals/Lizard/Name
+            """);
 
         root.CommitSetup();
         root.Animals.GetActiveItemIds().Should().Equal("Snake", "Python", "Lizard"); // re-added items append

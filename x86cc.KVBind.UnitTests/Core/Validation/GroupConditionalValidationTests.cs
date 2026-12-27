@@ -1,4 +1,5 @@
 using AwesomeAssertions;
+using Meziantou.Framework.InlineSnapshotTesting;
 using x86cc.KVBind.Core;
 
 namespace x86cc.KVBind.UnitTests.Core;
@@ -37,7 +38,7 @@ public class GroupConditionalValidationTests : KVModelTestBase
 
         var validation = batch.Validate();
 
-        validation.Errors.Should().Contain(error => error.Path == "Details/TaxId" && error.Code == "required");
+        InlineSnapshot.Validate(KVText.Of(validation.Errors), "Details/TaxId: required: 'Details/TaxId' is required.");
     }
 
     [Fact]
@@ -53,7 +54,7 @@ public class GroupConditionalValidationTests : KVModelTestBase
 
         var validation = batch.Validate();
 
-        validation.Errors.Should().NotContain(error => error.Path == "Details/TaxId" && error.Code == "required");
+        InlineSnapshot.Validate(KVText.Of(validation.Errors), "(nothing)");
     }
 
     [Fact]
@@ -67,7 +68,7 @@ public class GroupConditionalValidationTests : KVModelTestBase
         root.CommitSetup();
         var validation = root.Validate();
 
-        validation.Errors.Should().NotContain(error => error.Path == "Details/TaxId" && error.Code == "required");
+        InlineSnapshot.Validate(KVText.Of(validation.Errors), "(nothing)");
     }
 
     [Fact]
@@ -83,7 +84,7 @@ public class GroupConditionalValidationTests : KVModelTestBase
 
         var validation = batch.Validate();
 
-        validation.Errors.Should().Contain(error => error.Path == "Details/TaxId" && error.Code == "required");
+        InlineSnapshot.Validate(KVText.Of(validation.Errors), "Details/TaxId: required: 'Details/TaxId' is required.");
     }
 }
 

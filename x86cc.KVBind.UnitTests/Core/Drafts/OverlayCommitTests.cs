@@ -1,4 +1,5 @@
 using AwesomeAssertions;
+using Meziantou.Framework.InlineSnapshotTesting;
 using x86cc.KVBind.Core.Model;
 
 namespace x86cc.KVBind.UnitTests.Core;
@@ -58,7 +59,9 @@ public class OverlayCommitTests
 
         clone.LastCommitId.Should().Be(Guid.Parse("33333333-3333-3333-3333-333333333333"));
         clone.ModifiedBy.Should().Be("editor");
-        clone.Data.Should().ContainKey("Title").WhoseValue.Should().Be("Original");
+        InlineSnapshot.Validate(KVText.Of(clone.Data), """
+            Title: "Original"
+            """);
     }
 
     [Fact]
@@ -75,8 +78,10 @@ public class OverlayCommitTests
         commit.PreviousCommitId.Should().Be(snapshot.LastCommitId);
         commit.User.Should().Be("editor");
         commit.Timestamp.Should().Be(timestamp);
-        commit.Changes.Should().ContainKey("Title").WhoseValue.Should().Be("Draft");
-        commit.Changes.Should().ContainKey("Items/old").WhoseValue.Should().Be(KVValue.Tombstone);
+        InlineSnapshot.Validate(KVText.Of(commit.Changes), """
+            Items/old: (deleted)
+            Title: "Draft"
+            """);
     }
 
     [Fact]
@@ -92,9 +97,10 @@ public class OverlayCommitTests
         overlay.Set("Other", "New value");
         overlay.RestorePath("Items/old");
 
-        commit.Changes.Should().ContainKey("Title").WhoseValue.Should().Be("Draft");
-        commit.Changes.Should().NotContainKey("Other");
-        commit.Changes.Should().ContainKey("Items/old").WhoseValue.Should().Be(KVValue.Tombstone);
+        InlineSnapshot.Validate(KVText.Of(commit.Changes), """
+            Items/old: (deleted)
+            Title: "Draft"
+            """);
     }
 
     [Fact]

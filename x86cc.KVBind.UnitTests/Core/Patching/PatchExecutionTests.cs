@@ -1,4 +1,5 @@
 using AwesomeAssertions;
+using Meziantou.Framework.InlineSnapshotTesting;
 using x86cc.KVBind.Core;
 using x86cc.KVBind.Core.Model;
 
@@ -97,8 +98,10 @@ public class PatchExecutionTests : KVModelTestBase
 
         model.Title.Should().Be("Changed");
         model.General.Code.Should().Be("OVR");
-        result.Changes.Should().Contain(change => change.Path == "Title" && change.ChangeType == KVChangeDeltaType.Updated);
-        result.Changes.Should().Contain(change => change.Path == "General/Code" && change.ChangeType == KVChangeDeltaType.Updated);
+        InlineSnapshot.Validate(KVText.Of(result.Changes), """
+            ~ General/Code: "SRC" → "OVR"
+            ~ Title: "Base" → "Changed"
+            """);
     }
 
     // A MOVE built from a client request carries the target index as a plain number, not a
@@ -206,7 +209,7 @@ public class PatchExecutionTests : KVModelTestBase
         model.Patch(KVPatchOperation.Set("/Title", "After discard"));
 
         model.Title.Should().Be("After discard");
-        model.GetAllChanges().Changes.Should().ContainSingle(change => change.Path == "Title" && change.ChangeType == KVChangeDeltaType.Updated);
+        InlineSnapshot.Validate(KVText.Of(model.GetAllChanges().Changes), "~ Title");
     }
 
     [Fact]
@@ -354,7 +357,9 @@ public class PatchExecutionTests : KVModelTestBase
         var result = root.Patch(KVPatchOperation.Unset("/Title"));
 
         root.Title.Should().BeNull();
-        result.Changes.Should().Contain(c => c.Path == "Title" && c.ChangeType == KVChangeDeltaType.Removed);
+        InlineSnapshot.Validate(KVText.Of(result.Changes), """
+            - Title: "original"
+            """);
     }
 
     [Fact]
@@ -371,7 +376,7 @@ public class PatchExecutionTests : KVModelTestBase
         var removed = result.Changes.Should().ContainSingle(c => c.Path == "Title").Subject;
         removed.ChangeType.Should().Be(KVChangeDeltaType.Removed);
         removed.OldValue.Should().Be("draft-only");
-        root.GetAllChanges().Changes.Should().NotContain(c => c.Path == "Title");
+        InlineSnapshot.Validate(KVText.Of(root.GetAllChanges().Changes), "(nothing)");
     }
 
     [Fact]
@@ -386,7 +391,7 @@ public class PatchExecutionTests : KVModelTestBase
         var result = root.Patch(KVPatchOperation.Drop("/Animal"));
 
         root.Animal.Should().BeNull();
-        result.Changes.Should().Contain(c => c.Path == "Animal" && c.ChangeType == KVChangeDeltaType.Removed);
+        InlineSnapshot.Validate(KVText.Of(result.Changes), "- Animal");
     }
 
     [Fact]

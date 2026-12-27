@@ -1,4 +1,5 @@
 using AwesomeAssertions;
+using Meziantou.Framework.InlineSnapshotTesting;
 using x86cc.KVBind.Core;
 using x86cc.KVBind.Core.Model;
 
@@ -27,8 +28,11 @@ public class BasicValidationTests : KVModelTestBase
 
         var result = root.Validate();
 
-        result.Errors.Should().Contain(error => error.Path == "Title" && error.Code == "required");
-        result.Errors.Should().Contain(error => error.Path == "Items" && error.Code == "not_empty");
+        InlineSnapshot.Validate(KVText.Of(result.Errors), """
+            Title: required: 'Title' is required.
+            Items: not_empty: 'Items' collection cannot be empty.
+            Items: min_count: 'Items' collection must contain at least 1 item(s).
+            """);
     }
 
     [Fact]
@@ -43,7 +47,7 @@ public class BasicValidationTests : KVModelTestBase
 
         var result = root.Validate();
 
-        result.Errors.Should().NotContain(error => error.Path == "Items" && error.Code == "not_empty");
+        InlineSnapshot.Validate(KVText.Of(result.Errors), "(nothing)");
     }
 
     private sealed class ValidationRootNode : KVRootNode
