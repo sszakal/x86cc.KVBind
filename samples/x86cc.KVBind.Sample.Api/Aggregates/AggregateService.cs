@@ -948,8 +948,33 @@ public sealed class AggregateService(IDocumentSession session, RequestTimings ti
         }
         else
         {
-            throw new InvalidOperationException($"The base snapshot (commit '{draft.BaseCommitId}') of draft '{draft.Id}' is missing.");
+            draft.Base = await this.RebuildBaseAsync(draft, latest, cancellationToken)
+                         ?? throw new InvalidOperationException($"The base snapshot (commit '{draft.BaseCommitId}') of draft '{draft.Id}' is missing.");
         }
+    }
+
+    // The kept copy can be gone: while this draft was being saved, two other commits may have replaced its base and
+    // then dropped the copy, not seeing a draft that refers to it. The history still leads to it. Null when it does
+    // not: an aggregate stored without commits (a legacy one) starts with data no commit holds.
+    private async Task<KVSnapshot?> RebuildBaseAsync(AggregateDraftDocument draft, AggregateSnapshotDocument latest, CancellationToken cancellationToken)
+    {
+        var documents = await timings.MeasureAsync("load", () => session.Query<AggregateChangeSetDocument>()
+            .Where(document => document.AggregateId == draft.AggregateId && document.Model == draft.Model)
+            .ToListAsync(cancellationToken));
+        if (draft.BaseCommitId is null
+            || Chain(documents, null, draft.BaseCommitId, strict: true) is not [{ MigrationToVersion: null }, ..] history
+            || Chain(documents, draft.BaseCommitId, latest.Snapshot.LastCommitId, strict: true) is not { } later)
+        {
+            return null;
+        }
+
+        // The version the data had then: what the first migration after it started from.
+        var firstMigration = later.Find(commit => commit.MigrationToVersion is not null);
+        var snapshot = new KVSnapshot { Created = latest.Snapshot.Created, CreatedBy = latest.Snapshot.CreatedBy };
+        snapshot.Apply(history);
+        snapshot.SchemaVersion = firstMigration?.MigrationToVersion - 1 ?? latest.Snapshot.SchemaVersion;
+        session.Store(new AggregateBaseSnapshotDocument { Id = draft.BaseCommitId.Value, Model = draft.Model, AggregateId = draft.AggregateId, Snapshot = snapshot.Clone() });
+        return snapshot;
     }
 
     // Called when an aggregate's snapshot is about to be replaced. Keeps the superseded snapshot, because a

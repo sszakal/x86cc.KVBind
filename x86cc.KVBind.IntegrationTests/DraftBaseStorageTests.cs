@@ -61,6 +61,31 @@ public sealed class DraftBaseStorageTests(SampleApiFixture fixture)
         (await this.KeptBasesAsync(id)).Should().NotContain(baseCommit, "no draft refers to it any more");
     }
 
+    // Two commits that land while a draft is being saved can drop the copy it needs (ConcurrentUsersTests).
+    [Fact]
+    public async Task ADraftWhoseKeptBaseIsGone_GetsItBackFromTheHistory()
+    {
+        var id = await this.CreateAsync();
+        var bob = await this.OpenAsync(id, "bob");
+        await this.PatchAsync(id, bob, "Bob's");
+        var alice = await this.OpenAsync(id, "alice");
+        await this.PatchAsync(id, alice, "Alice's");
+        await this.CommitAsync(id, alice, "alice");
+        var kept = (await this.KeptBasesAsync(id)).Single();
+        await using (var session = fixture.Store.LightweightSession())
+        {
+            session.Delete<AggregateBaseSnapshotDocument>(kept);
+            await session.SaveChangesAsync();
+        }
+
+        var patched = await this.PatchAsync(id, bob, "Bob's, again");
+
+        patched.IsStale.Should().BeTrue();
+        patched.Changes.Should().ContainSingle(row => Equals(row.OldValue, "Base"));
+        (await this.KeptBasesAsync(id)).Should().Equal(kept);
+        (await fixture.Service().BeginRebaseAsync(this.Deep, id, bob, default))!.Conflicts.Should().ContainSingle(conflict => conflict.Path == "Title" && conflict.RequiresResolution);
+    }
+
     [Fact]
     public async Task KeptSnapshots_DoNotPileUp_OverManyCommits()
     {
