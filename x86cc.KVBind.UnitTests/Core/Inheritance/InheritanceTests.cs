@@ -249,6 +249,26 @@ public class InheritanceTests
     }
 
     [Fact]
+    public void Clear_after_a_detach_makes_it_a_child_again()
+    {
+        var marked = KVOverlay.Create(new KVSnapshot(), "child");
+        marked.MarkAsChild();
+        var committed = new KVSnapshot();
+        committed.Apply(marked.ToCommit(DateTimeOffset.UnixEpoch));
+        var child = KVRootNode.Create<Contract>(KVOverlay.Create(committed, "child"), BuildDefinition(), ParentSnapshot());
+        child.Detach();
+        child.Header.Region = "own";
+
+        child.Clear();
+
+        child.Model.Overlay.HasChanges.Should().BeFalse();
+        child.Header.Region.Should().Be("EU");
+        child.Parties.Single().Name.Should().Be("Acme");
+        child.Signatory!.Name.Should().Be("Jane");
+        child.Invoking(c => c.Header.Region = "own").Should().Throw<InvalidOperationException>().WithMessage("Path 'Header/Region' is inherited from the parent and is read-only.");
+    }
+
+    [Fact]
     public void Detach_persists_after_commit_and_rebind_without_a_parent()
     {
         var definition = BuildDefinition();

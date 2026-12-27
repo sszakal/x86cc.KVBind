@@ -8,6 +8,11 @@ public partial class GraphRoot : KVRootNode
 {
     public static KVNodeDefinition Definition { get; } = Build();
 
+    // For a child whose values, or whose items, come from its parent.
+    public static KVNodeDefinition InheritingValues { get; } = Build(inheritValues: true);
+
+    public static KVNodeDefinition InheritingItems { get; } = Build(inheritItems: true);
+
     [KVBind("Title")]
     public partial string? Title { get; set; }
 
@@ -23,15 +28,16 @@ public partial class GraphRoot : KVRootNode
     [KVBind("Items")]
     public KVCollectionNode<GraphItem> Items { get; } = new();
 
-    private static KVNodeDefinition Build()
+    private static KVNodeDefinition Build(bool inheritValues = false, bool inheritItems = false)
     {
         var root = new KVBindBuilder<GraphRoot>();
         root.Field(x => x.Title);
-        root.Field(x => x.Tags);
+        root.Field(x => x.Tags, field => InheritIf(inheritValues, () => field.Inherited()));
         root.Field(x => x.Sizes);
-        root.FieldGroup(x => x.Frame, frame => frame.Field(x => x.Width));
+        root.FieldGroup(x => x.Frame, frame => frame.Field(x => x.Width), options => InheritIf(inheritValues, () => options.Inherited()));
         root.Collection(x => x.Items, items =>
         {
+            InheritIf(inheritItems, () => items.Inherited());
             items.Item<GraphA>("A", a =>
             {
                 a.Field(x => x.Name);
@@ -47,6 +53,11 @@ public partial class GraphRoot : KVRootNode
             });
         });
         return root.Build();
+
+        static void InheritIf(bool inherit, Action declare)
+        {
+            if (inherit) declare();
+        }
     }
 }
 

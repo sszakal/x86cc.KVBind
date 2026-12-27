@@ -20,6 +20,9 @@ public sealed class KVOverlay
 
     private string[] inheritedPrefixes = [];
 
+    // The parent link Detach() cut in this draft, for Clear() to put back.
+    private (KVSnapshot Source, string[] Prefixes)? detachedFrom;
+
     public KVOverlay(KVSnapshot snapshot, string user)
     {
         this.Snapshot = snapshot ?? throw new ArgumentNullException(nameof(snapshot));
@@ -125,6 +128,8 @@ public sealed class KVOverlay
         {
             var source = this.inheritedSource;
             var prefixes = this.inheritedPrefixes;
+
+            this.detachedFrom = (source, prefixes);
 
             // Clear the link first so the copy writes are permitted (the guard no longer fires).
             this.inheritedSource = null;
@@ -248,7 +253,15 @@ public sealed class KVOverlay
         return hadValue;
     }
 
-    public void Clear() => this.Changes.Clear();
+    public void Clear()
+    {
+        this.Changes.Clear();
+
+        // A detach that was not committed is dropped like any other change: the aggregate is a child again.
+        if (this.detachedFrom is { } link && this.IsMarkedChild)
+            (this.inheritedSource, this.inheritedPrefixes) = link;
+        this.detachedFrom = null;
+    }
 
     /// <summary>
     /// Drops the draft's changes at and beneath <paramref name="path"/>, so it reads as the snapshot again.
