@@ -1,6 +1,7 @@
 import { CommonModule } from '@angular/common';
 import { HttpErrorResponse } from '@angular/common/http';
 import { Component, OnInit } from '@angular/core';
+import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, Router, RouterModule } from '@angular/router';
 import { ChangeTreeTableComponent } from '../../shared/components/change-tree-table.component';
 import { ChangeRow, ModelApiService, ValidationError, errorText } from './model-api.service';
@@ -9,7 +10,7 @@ import { UserService } from '../../core/services/user.service';
 @Component({
   selector: 'app-draft-review',
   standalone: true,
-  imports: [CommonModule, RouterModule, ChangeTreeTableComponent],
+  imports: [CommonModule, FormsModule, RouterModule, ChangeTreeTableComponent],
   template: `
     <div class="mx-auto max-w-4xl space-y-6">
       <div class="rounded-2xl border border-gray-200 bg-white p-6 dark:border-gray-800 dark:bg-white/[0.03]">
@@ -57,6 +58,16 @@ import { UserService } from '../../core/services/user.service';
           }
         </div>
 
+        @if (changes.length > 0) {
+          <div class="space-y-3 rounded-2xl border border-gray-200 bg-white p-6 dark:border-gray-800 dark:bg-white/[0.03]">
+            <h2 class="text-base font-semibold text-gray-900 dark:text-white">Note <span class="text-xs font-normal text-gray-400">optional, shown in the history</span></h2>
+            <input class="w-full rounded-lg border border-gray-300 bg-transparent px-3 py-2 text-sm text-gray-900 dark:border-gray-700 dark:text-white"
+              aria-label="Title" placeholder="Title" maxlength="200" [(ngModel)]="title" />
+            <textarea class="w-full rounded-lg border border-gray-300 bg-transparent px-3 py-2 text-sm text-gray-900 dark:border-gray-700 dark:text-white"
+              aria-label="Description" placeholder="Why did you make these changes?" rows="3" maxlength="4000" [(ngModel)]="description"></textarea>
+          </div>
+        }
+
         <div class="sticky bottom-0 flex items-center justify-between gap-3 rounded-2xl border border-gray-200 bg-white/90 p-4 backdrop-blur dark:border-gray-800 dark:bg-gray-900/80">
           <button class="rounded-lg border border-gray-300 px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50 dark:border-gray-700 dark:text-gray-300 dark:hover:bg-gray-800"
             [routerLink]="['/m', model, id, 'drafts', draftId]">
@@ -79,6 +90,8 @@ export class DraftReviewComponent implements OnInit {
   invalid: ValidationError[] = [];
   loading = false;
   committing = false;
+  title = '';
+  description = '';
   error = '';
 
   constructor(
@@ -119,7 +132,7 @@ export class DraftReviewComponent implements OnInit {
     this.committing = true;
     this.error = '';
     this.invalid = [];
-    this.api.commit(this.model, this.id, this.draftId, this.username).subscribe({
+    this.api.commit(this.model, this.id, this.draftId, this.username, this.title, this.description).subscribe({
       next: () => this.router.navigate(['/m', this.model, this.id]),
       error: err => {
         if (err instanceof HttpErrorResponse && err.status === 422) {

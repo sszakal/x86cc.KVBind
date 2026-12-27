@@ -60,6 +60,8 @@ import { KVSchemaDocument } from './schema';
           <div class="space-y-3">
             @for (changeset of changesets; track changeset.commitId) {
               <button class="block w-full rounded-xl border p-4 text-left transition-colors" [ngClass]="selected?.commitId === changeset.commitId ? 'border-brand-500 bg-brand-50 dark:bg-brand-950/20' : 'border-gray-200 hover:bg-gray-50 dark:border-gray-800 dark:hover:bg-gray-900'" (click)="selected = changeset">
+                @if (changeset.title) { <p class="text-sm font-semibold text-gray-900 dark:text-white">{{ changeset.title }}</p> }
+                @if (changeset.description) { <p class="mb-1 whitespace-pre-line text-sm text-gray-600 dark:text-gray-400">{{ changeset.description }}</p> }
                 <p class="font-mono text-xs text-gray-500">{{ changeset.commitId }}</p>
                 <p class="mt-1 text-sm text-gray-700 dark:text-gray-300">{{ changeset.user }} · {{ changeset.timestamp | date: 'medium' }}</p>
                 <p class="mt-1 text-xs text-gray-500">

@@ -101,6 +101,8 @@ export interface ChangeSet {
   previousCommitId: string | null;
   user: string;
   timestamp: string;
+  title: string | null;
+  description: string | null;
   migrationToVersion: number | null;
   changes: ChangeRow[];
   events: DomainEvent[];
@@ -174,8 +176,8 @@ export class ModelApiService {
     return this.http.post<AggregateDraft>(`${this.draftUrl(model, id, draftId)}/reset`, {});
   }
 
-  commit(model: string, id: string, draftId: string, user: string): Observable<CommitResult> {
-    return this.http.post<CommitResult>(`${this.draftUrl(model, id, draftId)}/commit`, { user });
+  commit(model: string, id: string, draftId: string, user: string, title = '', description = ''): Observable<CommitResult> {
+    return this.http.post<CommitResult>(`${this.draftUrl(model, id, draftId)}/commit`, { user, title, description });
   }
 
   beginRebase(model: string, id: string, draftId: string): Observable<RebaseResult> {

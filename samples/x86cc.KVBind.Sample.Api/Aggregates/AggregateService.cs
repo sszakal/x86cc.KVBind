@@ -21,6 +21,11 @@ public sealed class AggregateService(IDocumentSession session, RequestTimings ti
     /// <summary>The largest page of change sets one request returns.</summary>
     public const int MaxChangeSetPage = 500;
 
+    /// <summary>The longest title and description a commit may have.</summary>
+    public const int MaxTitleLength = 200;
+
+    public const int MaxDescriptionLength = 4000;
+
     private const string StructureValue = "{...}";
 
     private static readonly JsonSerializerOptions PatchJsonOptions = new(JsonSerializerDefaults.Web);
@@ -161,6 +166,8 @@ public sealed class AggregateService(IDocumentSession session, RequestTimings ti
                 document.Commit.PreviousCommitId,
                 document.Commit.User,
                 document.Commit.Timestamp,
+                document.Commit.Title,
+                document.Commit.Description,
                 document.Commit.MigrationToVersion,
                 document.Changes,
                 document.Events))
@@ -345,6 +352,8 @@ public sealed class AggregateService(IDocumentSession session, RequestTimings ti
     public async Task<CommitResult?> CommitDraftAsync(
         IAggregateModel model, Guid id, Guid draftId, CommitDraftRequest request, CancellationToken cancellationToken)
     {
+        var title = Note(request.Title, "title", MaxTitleLength);
+        var description = Note(request.Description, "description", MaxDescriptionLength);
         var context = await this.LoadDraftContextAsync(model, id, draftId, cancellationToken);
         if (context is null)
         {
@@ -377,6 +386,8 @@ public sealed class AggregateService(IDocumentSession session, RequestTimings ti
 
         var user = string.IsNullOrWhiteSpace(request.User) ? draft.User : request.User;
         commit.User = user;
+        commit.Title = title;
+        commit.Description = description;
         var superseded = snapshotDocument.Snapshot.Clone();
         var changes = timings.Measure("project", () => ProjectCommitChanges(model.Schema, superseded, commit));
         snapshotDocument.Snapshot.Apply(commit);
@@ -528,6 +539,14 @@ public sealed class AggregateService(IDocumentSession session, RequestTimings ti
         await timings.MeasureAsync("persist", () => session.SaveChangesAsync(cancellationToken));
 
         return this.ProjectDraft(model, draft, snapshotDocument, parentSnapshot);
+    }
+
+    // A user's optional note: null when empty.
+    private static string? Note(string? text, string name, int maxLength)
+    {
+        var trimmed = text?.Trim();
+        if (string.IsNullOrEmpty(trimmed)) return null;
+        return trimmed.Length <= maxLength ? trimmed : throw new ApiRequestException($"The {name} may have at most {maxLength} characters.");
     }
 
     // ── Rebase and history helpers ──────────────────────────────────────────────────

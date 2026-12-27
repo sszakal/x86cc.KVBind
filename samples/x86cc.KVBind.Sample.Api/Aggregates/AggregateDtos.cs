@@ -22,7 +22,8 @@ public sealed record CreateAggregateRequest(
 
 public sealed record OpenDraftRequest(string User);
 
-public sealed record CommitDraftRequest(string User);
+/// <summary>Commits a draft. <c>Title</c> and <c>Description</c> are the user's optional note for the history.</summary>
+public sealed record CommitDraftRequest(string User, string? Title = null, string? Description = null);
 
 public sealed record PatchOperationRequest(string OperationCode, string Path, JsonElement? Value = null);
 
@@ -122,6 +123,8 @@ public sealed record ChangeSetResponse(
     Guid? PreviousCommitId,
     string User,
     DateTimeOffset Timestamp,
+    string? Title,
+    string? Description,
     int? MigrationToVersion,
     IReadOnlyList<AggregateChangeRow> Changes,
     IReadOnlyList<AggregateEventRecord> Events);

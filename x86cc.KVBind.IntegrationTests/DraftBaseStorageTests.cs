@@ -3,6 +3,7 @@ using AwesomeAssertions;
 using Marten;
 using x86cc.KVBind.Core.Model;
 using x86cc.KVBind.IntegrationTests.Fixtures;
+using x86cc.KVBind.Sample.Api;
 using x86cc.KVBind.Sample.Api.Aggregates;
 using x86cc.KVBind.Sample.Api.DeepForms;
 using x86cc.KVBind.Sample.Api.Persistence;
@@ -59,6 +60,28 @@ public sealed class DraftBaseStorageTests(SampleApiFixture fixture)
 
         (await fixture.Service().GetSnapshotAsync(this.Deep, id, default))!.Data.ToJsonObject()["Title"]!.GetValue<string>().Should().Be("Bob's, again");
         (await this.KeptBasesAsync(id)).Should().NotContain(baseCommit, "no draft refers to it any more");
+    }
+
+    [Fact]
+    public async Task ACommitCarriesTheUsersNote_IntoTheHistory()
+    {
+        var id = await this.CreateAsync();
+        foreach (var request in new[] { new CommitDraftRequest("alice", " Corrected the title ", "The broker asked for it.\nBy phone."), new CommitDraftRequest("alice", "  ") })
+        {
+            var draft = await this.OpenAsync(id, "alice");
+            await this.PatchAsync(id, draft, $"Edit {request.Title}");
+            (await fixture.Service().CommitDraftAsync(this.Deep, id, draft, request, default))!.Commit.Should().NotBeNull();
+        }
+
+        var history = (await fixture.Service().ListChangeSetsAsync(this.Deep, id, 0, 10, default)).Items;
+
+        history.Select(commit => commit.Title).Should().Equal(null, "Corrected the title", null);
+        history[1].Description.Should().Be("The broker asked for it.\nBy phone.");
+        var tooLong = await this.OpenAsync(id, "alice");
+        await this.PatchAsync(id, tooLong, "More");
+        await FluentActions.Awaiting(() => fixture.Service().CommitDraftAsync(this.Deep, id, tooLong, new CommitDraftRequest("alice", new string('x', 201)), default))
+            .Should().ThrowAsync<ApiRequestException>().WithMessage("*title*200*");
+        (await fixture.Service().GetDraftAsync(this.Deep, id, tooLong, default))!.Changes.Should().NotBeEmpty("a rejected commit leaves the draft as it was");
     }
 
     // Two commits that land while a draft is being saved can drop the copy it needs (ConcurrentUsersTests).

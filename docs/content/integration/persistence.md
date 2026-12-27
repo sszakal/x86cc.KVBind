@@ -37,7 +37,7 @@ All KVBind data types serialize with `System.Text.Json` without extra configurat
 }
 ```
 
-A commit carries `CommitId`, `PreviousCommitId`, `User`, `Timestamp`, `MigrationToVersion` (for migration commits) and its `Changes` in the same format. In a commit or a draft, a deleted path or subtree is a tombstone:
+A commit carries `CommitId`, `PreviousCommitId`, `User`, `Timestamp`, an optional `Title` and `Description` (a note for people reading the history, which your application sets before storing the commit), `MigrationToVersion` (for migration commits) and its `Changes` in the same format. In a commit or a draft, a deleted path or subtree is a tombstone:
 
 ```json
 "LineItems/handling": { "$tombstone": true }
