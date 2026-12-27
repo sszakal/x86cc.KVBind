@@ -30,9 +30,10 @@ internal static class KVChangeReactionRuntime
             // Walk ancestors manually (no iterator allocation) and only compute the relative path
             // (a substring) for ancestors that actually declare change reactions.
             KVNode? ancestor = source;
+            Queue<KVNode>? above = null;
             while (ancestor is not null)
             {
-                if (ancestor.Definition.ChangeReactions.Count > 0)
+                if (!ancestor.IsDetached && ancestor.Definition.ChangeReactions.Count > 0)
                 {
                     var ancestorPath = ancestor.GetCanonicalPath();
                     var relativePath = KVPath.RelativeTo(canonicalPath, ancestorPath);
@@ -41,15 +42,20 @@ internal static class KVChangeReactionRuntime
                         foreach (var reaction in ancestor.Definition.ChangeReactions)
                         {
                             if (state.ComputedOnly && !reaction.IsComputed) continue;
+                            if (ancestor.IsDetached) break;
                             if (reaction.Pattern.Matches(relativePath))
                             {
+                                // A reaction may remove the item it runs for, which cuts the item off its
+                                // parents: remember them, as their reactions still have to run.
+                                above ??= AncestorsOf(ancestor);
                                 InvokeReaction(state, ancestor, ancestorPath, reaction, relativePath, oldValue, newValue, kind);
                             }
                         }
                     }
                 }
 
-                ancestor = ParentNode(ancestor);
+                if (above is null) ancestor = ParentNode(ancestor);
+                else above.TryDequeue(out ancestor);
             }
         }
         finally
@@ -264,11 +270,13 @@ internal static class KVChangeReactionRuntime
         if (relativePath is null && !KVPath.IsSameOrDescendant(nodePath, replacedPath)) return;
 
         NotifyReplacedDescendants(state, node, replacedPath);
+        if (node.IsDetached) return;
 
         // A node inside the replaced subtree was replaced as a whole: every one of its reactions applies.
         var changedPath = relativePath ?? string.Empty;
         foreach (var reaction in node.Definition.ChangeReactions)
         {
+            if (node.IsDetached) break;
             if (reaction.Pattern.MatchesAtOrUnder(changedPath))
             {
                 InvokeReaction(state, node, nodePath, reaction, changedPath, oldValue: null, newValue: null, KVChangeKind.Replaced);
@@ -308,6 +316,14 @@ internal static class KVChangeReactionRuntime
                 NotifyReplaced(state, item, replacedPath);
             }
         }
+    }
+
+    private static Queue<KVNode> AncestorsOf(KVNode node)
+    {
+        var ancestors = new Queue<KVNode>();
+        for (var parent = ParentNode(node); parent is not null; parent = ParentNode(parent))
+            ancestors.Enqueue(parent);
+        return ancestors;
     }
 
     private static KVNode? ParentNode(KVNode node) => node.Parent switch

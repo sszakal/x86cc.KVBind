@@ -99,6 +99,8 @@ var id = agreement.LineItems.GetItemId(line);
 agreement.LineItems.MoveById(id, toIndex: 0);
 ```
 
+An item you removed is **detached**: it and everything inside it no longer have access to the data, and using a variable that still holds it throws an `InvalidOperationException`. The same goes for an item that `Clear()`, `Discard(path)` or `Reset()` made disappear or gave another type. An item that is still there keeps its object; read nested nodes (`item.Detail`) again after these calls.
+
 These calls raise the same [change reactions](/behavior/change-reactions) as the equivalent patches (`Added`, `Removed`, `Moved`) and are not limited by `AllowOperations(...)` or `PatchReadOnly()`.
 
 ## Collection rules

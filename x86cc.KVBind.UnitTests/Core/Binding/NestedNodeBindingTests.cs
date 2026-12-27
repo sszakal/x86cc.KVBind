@@ -123,7 +123,7 @@ public class NestedNodeBindingTests : KVModelTestBase
         root.Patch(KVPatchOperation.Init("/Animal", "DOG"));
 
         var act = () => cat.CatName = "stale";
-        act.Should().Throw<InvalidOperationException>().WithMessage("'CatNestedNode' has been detached because its parent was rebound (e.g., after Clear() or Discard()). Re-read this node from its parent property to get the current bound instance.");
+        act.Should().Throw<InvalidOperationException>().WithMessage("'CatNestedNode' has been detached: it was removed or replaced, or its parent was rebound (e.g., after Clear() or Discard()). Re-read it from its parent to get the current bound instance.");
     }
 
     [Fact]

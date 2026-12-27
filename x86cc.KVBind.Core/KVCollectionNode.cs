@@ -32,6 +32,9 @@ public abstract class KVCollectionNodeBase : KVNodeBase, IKVCollectionNode
 
     public abstract bool MoveById(string itemId, int toIndex);
 
+    // Cuts the collection and its items off the stored data (see KVNode.DetachRuntime).
+    internal abstract void DetachRuntime();
+
     internal abstract KVChangeDeltaGroup ComputeDeltas(string collectionPath, KVChangedPaths? changed);
 
     protected abstract KVNode? GetByIdCore(string itemId);
@@ -48,7 +51,18 @@ public class KVCollectionNode<TItem> : KVCollectionNodeBase, IEnumerable<TItem>
 
     private readonly List<string> orderedItemIds = [];
 
+    private bool isDetached;
+
     protected bool IsBound => this.Model is not null && this.Definition is not null;
+
+    private KVCollectionDefinition AttachedDefinition
+    {
+        get
+        {
+            this.EnsureNotDetached();
+            return this.Definition;
+        }
+    }
 
     private string ItemsPath => KVPath.Combine(this.Model.DataPath, ItemsKey);
 
@@ -57,10 +71,14 @@ public class KVCollectionNode<TItem> : KVCollectionNodeBase, IEnumerable<TItem>
         ArgumentNullException.ThrowIfNull(model);
         ArgumentNullException.ThrowIfNull(definition);
 
+        this.isDetached = false;
         this.Parent = parent;
         this.Model = model;
         this.Definition = definition;
 
+        // An item that is still there after a rebind (Clear, Discard, Reset, ...) keeps its object, so a
+        // reference to it stays valid; the objects of items that are gone or changed type are detached.
+        var previous = this.items.Count == 0 ? null : new Dictionary<string, TItem>(this.items, StringComparer.Ordinal);
         this.items.Clear();
         this.orderedItemIds.Clear();
 
@@ -68,19 +86,28 @@ public class KVCollectionNode<TItem> : KVCollectionNodeBase, IEnumerable<TItem>
         {
             var itemModel = model.CreateChildModel(itemId);
             var itemDefinition = this.ResolveItemDefinition(itemModel, itemId);
-            var item = (TItem)Activator.CreateInstance(itemDefinition.ModelType)!;
+            var item = previous is not null
+                       && previous.TryGetValue(itemId, out var existing)
+                       && ReferenceEquals(existing.Definition, itemDefinition.NodeDefinition)
+                       && previous.Remove(itemId)
+                ? existing
+                : (TItem)Activator.CreateInstance(itemDefinition.ModelType)!;
             item.BindRuntime(itemModel, itemDefinition.NodeDefinition, this);
 
             this.items[itemId] = item;
             this.orderedItemIds.Add(itemId);
         }
+
+        if (previous is null) return;
+        foreach (var gone in previous.Values)
+            gone.DetachRuntime();
     }
 
     public TItem Create() => this.Create(Guid.NewGuid());
 
     public TItem Create(Guid itemId) => this.Create(KVCollectionItemIds.FromGuid(itemId));
 
-    public TItem Create(string itemId) => (TItem)this.CreateCore(this.Definition.GetItemDefinition(typeof(TItem)), itemId);
+    public TItem Create(string itemId) => (TItem)this.CreateCore(this.AttachedDefinition.GetItemDefinition(typeof(TItem)), itemId);
 
     public TSubtype Create<TSubtype>()
         where TSubtype : TItem, new()
@@ -92,10 +119,11 @@ public class KVCollectionNode<TItem> : KVCollectionNodeBase, IEnumerable<TItem>
 
     public TSubtype Create<TSubtype>(string itemId)
         where TSubtype : TItem, new()
-        => (TSubtype)this.CreateCore(this.Definition.GetItemDefinition(typeof(TSubtype)), itemId);
+        => (TSubtype)this.CreateCore(this.AttachedDefinition.GetItemDefinition(typeof(TSubtype)), itemId);
 
     public override KVNode Create(string itemId, string? typeToken = null)
     {
+        this.EnsureNotDetached();
         var itemDefinition = string.IsNullOrWhiteSpace(typeToken) ? this.Definition.GetItemDefinition(typeof(TItem)) : this.Definition.GetItemDefinition(typeToken);
         return this.CreateCore(itemDefinition, itemId);
     }
@@ -116,6 +144,7 @@ public class KVCollectionNode<TItem> : KVCollectionNodeBase, IEnumerable<TItem>
 
     public TItem? GetById(string itemId)
     {
+        this.EnsureNotDetached();
         if (string.IsNullOrWhiteSpace(itemId)) return null;
         var itemDataPath = KVPath.Combine(this.Model.DataPath, itemId);
         if (this.Model.Overlay.IsRemoved(itemDataPath)) return null;
@@ -139,19 +168,24 @@ public class KVCollectionNode<TItem> : KVCollectionNodeBase, IEnumerable<TItem>
 
     public override bool RemoveById(string itemId)
     {
+        this.EnsureNotDetached();
         if (string.IsNullOrWhiteSpace(itemId)) return false;
 
-        if (!this.items.Remove(itemId, out _)) return false;
+        if (!this.items.TryGetValue(itemId, out var item)) return false;
 
-        this.orderedItemIds.Remove(itemId);
+        // The store first: it rejects the removal of an inherited item, which must then stay as it is.
         this.Model.Overlay.Remove(KVPath.Combine(this.Model.DataPath, itemId));
+        this.items.Remove(itemId);
+        this.orderedItemIds.Remove(itemId);
         this.WriteItemsKey();
+        item.DetachRuntime();
         this.EmitCollectionChange(itemId, oldValue: itemId, newValue: null, KVChangeKind.Removed);
         return true;
     }
 
     public override bool MoveById(string itemId, int toIndex)
     {
+        this.EnsureNotDetached();
         if (!this.items.ContainsKey(itemId)) return false;
 
         if (toIndex < 0 || toIndex >= this.orderedItemIds.Count)
@@ -167,10 +201,15 @@ public class KVCollectionNode<TItem> : KVCollectionNodeBase, IEnumerable<TItem>
         return true;
     }
 
-    public override IReadOnlyList<string> GetActiveItemIds() => this.orderedItemIds.AsReadOnly();
+    public override IReadOnlyList<string> GetActiveItemIds()
+    {
+        this.EnsureNotDetached();
+        return this.orderedItemIds.AsReadOnly();
+    }
 
     public virtual IEnumerator<TItem> GetEnumerator()
     {
+        this.EnsureNotDetached();
         if (!this.IsBound) yield break;
 
         foreach (var itemId in this.orderedItemIds)
@@ -183,6 +222,20 @@ public class KVCollectionNode<TItem> : KVCollectionNodeBase, IEnumerable<TItem>
     IEnumerator IEnumerable.GetEnumerator() => this.GetEnumerator();
 
     internal override string GetCanonicalPath() => this.Model?.DataPath ?? string.Empty;
+
+    internal override void DetachRuntime()
+    {
+        if (this.isDetached) return;
+        foreach (var item in this.items.Values)
+            item.DetachRuntime();
+
+        this.items.Clear();
+        this.orderedItemIds.Clear();
+        this.isDetached = true;
+        this.Parent = null;
+        this.Model = null!;
+        this.Definition = null!;
+    }
 
     internal override KVChangeDeltaGroup ComputeDeltas(string collectionPath, KVChangedPaths? changed)
     {
@@ -228,6 +281,11 @@ public class KVCollectionNode<TItem> : KVCollectionNodeBase, IEnumerable<TItem>
 
     private string[] ReadSnapshotItemIds() =>
         this.Model.Overlay.TryGetSnapshotValue(this.ItemsPath, out var snapVal) && snapVal?.Value is string[] ids ? ids : [];
+
+    private void EnsureNotDetached()
+    {
+        if (this.isDetached) throw KVNode.DetachedException(this.GetType());
+    }
 
     private KVNode CreateCore(KVCollectionItemDefinition itemDefinition, string itemId)
     {

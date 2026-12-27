@@ -5,12 +5,40 @@ namespace x86cc.KVBind.Core;
 
 public abstract partial class KVNode
 {
+    internal static InvalidOperationException DetachedException(Type type) => new(
+        $"'{type.Name}' has been detached: it was removed or replaced, or its parent was rebound " +
+        "(e.g., after Clear() or Discard()). " +
+        "Re-read it from its parent to get the current bound instance.");
+
     internal void BindRuntime(KVModel model, KVNodeDefinition definition, KVNodeBase? parent = null)
     {
         this.Bind(model, definition, parent);
     }
 
     internal void RebindCurrentContextForPatch() => this.Bind(this.Model, this.Definition, this.Parent);
+
+    // Cuts the node, and everything inside it, off the stored data: it was removed or replaced, so a later use
+    // of a reference someone still holds must fail instead of writing data for an object that is gone.
+    internal void DetachRuntime()
+    {
+        if (this.isDetached) return;
+        this.DetachActiveNestedNodes();
+        this.nestedSlotModels?.Clear();
+
+        if (this.IsBound)
+        {
+            foreach (var nodeDefinition in this.Definition.Nodes)
+                nodeDefinition.GetChildNode(this).DetachRuntime();
+
+            foreach (var collectionDefinition in this.Definition.Collections)
+                (collectionDefinition.GetCollection(this) as KVCollectionNodeBase)?.DetachRuntime();
+        }
+
+        this.isDetached = true;
+        this.Parent = null;
+        this.Model = null!;
+        this.Definition = null!;
+    }
 
     protected virtual void Bind(KVModel model, KVNodeDefinition definition, KVNodeBase? parent = null)
     {
@@ -30,6 +58,11 @@ public abstract partial class KVNode
         this.BindFieldGroups(model, definition);
         this.BindCollections(model, definition);
         this.CreateNestedSlotModels(model, definition);
+    }
+
+    private protected void EnsureNotDetached()
+    {
+        if (this.isDetached) throw DetachedException(this.GetType());
     }
 
     private void EnsureNotBoundElsewhere(KVNodeDefinition definition, KVNodeBase? parent)
@@ -79,13 +112,7 @@ public abstract partial class KVNode
 
     private void EnsureBound()
     {
-        if (this.isDetached)
-        {
-            throw new InvalidOperationException(
-                $"'{this.GetType().Name}' has been detached because its parent was rebound " +
-                "(e.g., after Clear() or Discard()). " +
-                "Re-read this node from its parent property to get the current bound instance.");
-        }
+        this.EnsureNotDetached();
 
         if (!this.IsBound)
         {
@@ -94,17 +121,6 @@ public abstract partial class KVNode
                 "Do not instantiate KVNode subclasses directly with 'new'. " +
                 "Use KVRootNode.Create<T>() for root nodes or collection.Create() for items.");
         }
-    }
-
-    private void DetachRuntime()
-    {
-        if (this.isDetached) return;
-        this.DetachActiveNestedNodes();
-        this.nestedSlotModels?.Clear();
-        this.isDetached = true;
-        this.Parent = null;
-        this.Model = null!;
-        this.Definition = null!;
     }
 
     private void DetachActiveNestedNodes()
