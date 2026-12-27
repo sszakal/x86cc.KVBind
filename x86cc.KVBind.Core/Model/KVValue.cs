@@ -62,7 +62,7 @@ public abstract class KVValue : IEquatable<KVValue>
     // Structural equality of two wrapped values known to share a runtime type. Strings and value types
     // use their own (value) equality; arrays/collections compare element-wise; reference-type POCOs fall
     // back to the original JSON-string compare so nothing exotic regresses.
-    private static bool StructuralEquals(object a, object b)
+    internal static bool StructuralEquals(object a, object b)
     {
         switch (a)
         {

@@ -43,6 +43,18 @@ Value rules declared on field options are always applied; see [Validation](/beha
 
 A field can restrict its value to a declared list, with labels and stable tokens. See [Allowed values](/dsl/allowed-values).
 
+### Fields holding a list
+
+A field can hold an array or a `List<T>`. Reading it gives you a copy, and assigning it stores a copy, so changing the list has no effect until you assign it back:
+
+```csharp
+var tags = root.Tags;
+tags[0] = "changed";   // your copy only
+root.Tags = tags;      // now it is an edit
+```
+
+Assigning a list with the same elements in the same order is no change. Only the list is copied, not its elements: use immutable types (such as records) as elements, and no other changeable class as a field type.
+
 ## Display metadata
 
 Fields, field groups, collections and nested nodes all accept a display name and free-form annotations. They do not affect behavior; they are exposed on the definition (`KVDefinition.DisplayName`, `KVDefinition.Annotations`) and in the [schema](/schema) for a UI:

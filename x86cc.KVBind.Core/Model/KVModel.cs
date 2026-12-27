@@ -40,13 +40,13 @@ public class KVModel
         }
 
         return value.Value is TValue typed
-            ? typed
+            ? KVListValue.Copy(typed)
             : throw new InvalidCastException($"Stored value '{this.ResolveDataPath(segment)}' is '{value.Value.GetType().FullName}', not '{typeof(TValue).FullName}'.");
     }
 
     public void Set<TValue>(string segment, TValue value)
     {
-        this.Overlay.Set(this.ResolveDataPath(segment), new KVValue<TValue>(value));
+        this.Overlay.Set(this.ResolveDataPath(segment), new KVValue<TValue>(KVListValue.Copy(value)));
     }
 
     public bool Remove(string segment)

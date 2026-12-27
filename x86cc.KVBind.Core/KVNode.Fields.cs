@@ -32,11 +32,11 @@ public abstract partial class KVNode
         {
             try
             {
-                return (TValue)fieldDefinition.AllowedValues.DenormalizeFromStorage(storedObject, typeof(TValue))!;
+                return KVListValue.Copy((TValue)fieldDefinition.AllowedValues.DenormalizeFromStorage(storedObject, typeof(TValue))!);
             }
             catch (InvalidOperationException) when (storedObject is TValue typed)
             {
-                return typed;
+                return KVListValue.Copy(typed);
             }
         }
 
@@ -54,8 +54,8 @@ public abstract partial class KVNode
         if (fieldDefinition.AllowedValues is null)
         {
             var oldValue = this.Model.Get<object?>(fieldKey);
-            if (Equals(oldValue, value)) return;
-            this.Model.SetValue(fieldKey, new KVValue<TValue>(value));
+            if (KVListValue.SameValue(oldValue, value)) return;
+            this.Model.SetValue(fieldKey, new KVValue<TValue>(KVListValue.Copy(value)));
             this.EmitChange(KVPath.Combine(this.GetCanonicalPath(), fieldKey), oldValue, value);
             return;
         }
@@ -90,9 +90,9 @@ public abstract partial class KVNode
             }
         }
 
-        if (Equals(oldValue, storageValue)) return;
+        if (KVListValue.SameValue(oldValue, storageValue)) return;
 
-        this.Model.SetValue(fieldKey, KVValue.FromObject(storageValue));
+        this.Model.SetValue(fieldKey, KVValue.FromObject(KVListValue.Copy(storageValue)));
         this.EmitChange(KVPath.Combine(this.GetCanonicalPath(), fieldKey), oldValue, storageValue);
     }
 }
