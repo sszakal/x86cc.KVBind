@@ -408,6 +408,34 @@ public sealed class KVOverlay
         };
     }
 
+    // The value of one field under a parent path (empty for a root field): the same as TryGet on the joined
+    // path, which reading a property would otherwise put together only for the store to split it again.
+    internal bool TryGet(string parent, ReadOnlySpan<char> field, out KVValue? value)
+    {
+        if (this.inheritedSource is not null)
+        {
+            return this.TryGet(KVPath.Combine(parent, field.ToString()), out value);
+        }
+
+        if (this.Changes.Count > 0)
+        {
+            if (parent.Length > 0 && this.IsRemoved(parent))
+            {
+                value = null;
+                return false;
+            }
+
+            if (this.Changes.TryGetValue(parent, field, out value))
+            {
+                if (value != KVValue.Tombstone) return true;
+                value = null;
+                return false;
+            }
+        }
+
+        return this.Snapshot.Data.TryGetValue(parent, field, out value);
+    }
+
     // Discard, telling the caller whether the item's membership was reverted: Removed when an item the draft
     // added disappeared, Added when an item it removed came back, null otherwise.
     internal KVChangeKind? DiscardPath(string path)

@@ -25,6 +25,33 @@ public class ChangedPathsTests
         }
     }
 
+    // Properties look a field up by parent and name; it must see the same draft as the full path does,
+    // deleted ancestors included.
+    [Theory]
+    [MemberData(nameof(Seeds))]
+    public void AFieldLookedUpByItsParts_ReadsTheSameAsByItsPath(int seed)
+    {
+        var random = new Random(seed);
+        var root = CommittedTree();
+        var overlay = root.Model.Overlay;
+        var paths = overlay.Snapshot.Data.Keys.ToHashSet(StringComparer.Ordinal);
+        for (var step = 0; step < 25; step++)
+        {
+            Edit(root, random);
+            if (step % 5 == 0) overlay.Remove(paths.ElementAt(random.Next(paths.Count)));
+            paths.UnionWith(overlay.Changes.Keys);
+            foreach (var path in paths)
+            {
+                var slash = path.LastIndexOf('/');
+                var parent = slash < 0 ? string.Empty : path[..slash];
+                var found = overlay.TryGet(parent, path.AsSpan(slash + 1), out var byParts);
+
+                found.Should().Be(overlay.TryGet(path, out var byPath), path);
+                byParts.Should().BeSameAs(byPath, path);
+            }
+        }
+    }
+
     [Theory]
     [InlineData("Info")]
     [InlineData("Parts")]

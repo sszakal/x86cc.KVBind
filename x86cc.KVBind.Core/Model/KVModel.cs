@@ -1,13 +1,9 @@
 using System;
-using System.Buffers;
 
 namespace x86cc.KVBind.Core.Model;
 
 public class KVModel
 {
-    // Paths longer than this fall back to a pooled buffer; shorter ones use the stack.
-    private const int StackPathThreshold = 512;
-
     private readonly KVOverlayRef overlayRef;
 
     public KVModel()
@@ -34,7 +30,7 @@ public class KVModel
     {
         ArgumentNullException.ThrowIfNull(segment);
 
-        if (!this.TryGetStored(segment.AsSpan().Trim('/'), out var value) || value?.Value is null)
+        if (!this.TryGetValue(segment, out var value) || value?.Value is null)
         {
             return default!;
         }
@@ -69,41 +65,18 @@ public class KVModel
 
     internal bool TryGetValue(string segment, out KVValue? value)
     {
-        return this.Overlay.TryGet(this.ResolveDataPath(segment), out value);
+        ArgumentNullException.ThrowIfNull(segment);
+
+        // The common case, a field of this node, is looked up by its two parts, without putting the path together.
+        var field = segment.AsSpan().Trim('/');
+        return field.Contains('/')
+            ? this.Overlay.TryGet(this.ResolveDataPath(segment), out value)
+            : this.Overlay.TryGet(this.DataPath, field, out value);
     }
 
     internal void SetValue(string segment, KVValue value)
     {
         this.Overlay.Set(this.ResolveDataPath(segment), value);
-    }
-
-    // Assembles DataPath + "/" + segment into a stack buffer and probes via the span overload, so a read
-    // does not allocate the combined path string (the dictionary key) on every field access.
-    private bool TryGetStored(ReadOnlySpan<char> seg, out KVValue? value)
-    {
-        if (this.DataPath.Length == 0)
-        {
-            return this.Overlay.TryGet(seg, out value);
-        }
-
-        var length = this.DataPath.Length + 1 + seg.Length;
-        char[]? rented = length > StackPathThreshold ? ArrayPool<char>.Shared.Rent(length) : null;
-        Span<char> buffer = rented ?? stackalloc char[StackPathThreshold];
-        this.DataPath.AsSpan().CopyTo(buffer);
-        buffer[this.DataPath.Length] = '/';
-        seg.CopyTo(buffer[(this.DataPath.Length + 1)..]);
-
-        try
-        {
-            return this.Overlay.TryGet(buffer[..length], out value);
-        }
-        finally
-        {
-            if (rented is not null)
-            {
-                ArrayPool<char>.Shared.Return(rented);
-            }
-        }
     }
 
     private string ResolveDataPath(string segment)

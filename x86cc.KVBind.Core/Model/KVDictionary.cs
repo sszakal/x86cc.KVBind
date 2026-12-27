@@ -261,6 +261,18 @@ public sealed class KVDictionary : IDictionary<string, KVValue>, IReadOnlyDictio
         }
     }
 
+    // Looks up a field by its two parts: the parent path (empty for a root field) and the name under it.
+    internal bool TryGetValue(string parent, ReadOnlySpan<char> field, [MaybeNullWhen(false)] out KVValue value)
+    {
+        if (this.parents.TryGetValue(parent, out var fields) && fields.TryGetValue(field, out value!))
+        {
+            return true;
+        }
+
+        value = null;
+        return false;
+    }
+
     // Writes the flat object, putting each path together in one buffer instead of a string per entry.
     internal void WriteTo(Utf8JsonWriter writer, JsonConverter<KVValue> values, JsonSerializerOptions options)
     {
