@@ -179,16 +179,27 @@ public class RebaseTests
         overlay.Set("Claimant/FullName", "John");
         var v2 = Snapshot(("Title", "A"), ("Claimant/$type", "PERSON"), ("Claimant/FullName", "John"));
 
-        Rebase(overlay, v2).Should().Be(KVRebaseOutcome.CanAutomerge);
-
-        overlay.Conflicts.Select(c => (c.Path, c.Kind)).Should().Equal(
-            ("Claimant/$type", KVConflictKind.Converged),
-            ("Claimant/FullName", KVConflictKind.Converged));
+        InlineSnapshot.Validate(RebaseText.Review(Rebase(overlay, v2), overlay), """
+            CanAutomerge
+            Claimant/$type: Converged (fixed, Theirs)
+              base:   (none)
+              theirs: "PERSON"
+              mine:   "PERSON"
+            Claimant/FullName: Converged (fixed, Theirs)
+              base:   (none)
+              theirs: "John"
+              mine:   "John"
+            """);
 
         overlay.FinishRebase();
-        Effective(overlay, "Claimant/$type").Should().Be("PERSON");
-        Effective(overlay, "Claimant/FullName").Should().Be("John");
-        overlay.Changes.Should().BeEmpty();
+
+        InlineSnapshot.Validate(RebaseText.Result(overlay), """
+            Data:
+              Claimant/$type: "PERSON"
+              Claimant/FullName: "John"
+              Title: "A"
+            Draft:
+            """);
     }
 
     // Scenario: same subtype on both sides, but one field differs — the type converged, the field is a choice.
@@ -202,12 +213,21 @@ public class RebaseTests
         overlay.Set("Claimant/Age", "40");
         var v2 = Snapshot(("Claimant/$type", "PERSON"), ("Claimant/FullName", "John"), ("Claimant/Age", "41"));
 
-        Rebase(overlay, v2).Should().Be(KVRebaseOutcome.HasUnresolvedConflicts);
-
-        overlay.Conflicts.Select(c => (c.Path, c.Kind)).Should().Equal(
-            ("Claimant/$type", KVConflictKind.Converged),
-            ("Claimant/Age", KVConflictKind.Value),
-            ("Claimant/FullName", KVConflictKind.Converged));
+        InlineSnapshot.Validate(RebaseText.Review(Rebase(overlay, v2), overlay), """
+            HasUnresolvedConflicts
+            Claimant/$type: Converged (fixed, Theirs)
+              base:   (none)
+              theirs: "PERSON"
+              mine:   "PERSON"
+            Claimant/Age: Value (conflict, Unresolved)
+              base:   (none)
+              theirs: "41"
+              mine:   "40"
+            Claimant/FullName: Converged (fixed, Theirs)
+              base:   (none)
+              theirs: "John"
+              mine:   "John"
+            """);
     }
 
     // Scenario: both made the same nested node, and upstream also initialized a nested node inside it.
@@ -267,15 +287,27 @@ public class RebaseTests
             ("Col/x/$type", "PERSON"),
             ("Col/x/Name", "item x"));
 
-        Rebase(overlay, v2).Should().Be(KVRebaseOutcome.CanAutomerge);
-
-        overlay.Conflicts.Select(c => (c.Path, c.Kind)).Should().Equal(
-            ("Col/x/$type", KVConflictKind.Converged),
-            ("Col/x/Name", KVConflictKind.Converged));
+        InlineSnapshot.Validate(RebaseText.Review(Rebase(overlay, v2), overlay), """
+            CanAutomerge
+            Col/x/$type: Converged (fixed, Theirs)
+              base:   (none)
+              theirs: "PERSON"
+              mine:   "PERSON"
+            Col/x/Name: Converged (fixed, Theirs)
+              base:   (none)
+              theirs: "item x"
+              mine:   "item x"
+            """);
 
         overlay.FinishRebase();
-        EffectiveItems(overlay, "Col/$items").Should().Equal("a", "x");
-        Effective(overlay, "Col/x/Name").Should().Be("item x");
+
+        InlineSnapshot.Validate(RebaseText.Result(overlay), """
+            Data:
+              Col/$items: ["a","x"]
+              Col/x/$type: "PERSON"
+              Col/x/Name: "item x"
+            Draft:
+            """);
     }
 
     // ── Value conflict ──────────────────────────────────────────────────────
@@ -311,8 +343,12 @@ public class RebaseTests
         overlay.ResolveConflict("Title", KVConflictResolution.Ours);
         overlay.FinishRebase();
 
-        overlay.IsRebasing.Should().BeFalse();
-        Effective(overlay, "Title").Should().Be("Mine");
+        InlineSnapshot.Validate(RebaseText.Result(overlay), """
+            Data:
+              Title: "Mine"
+            Draft:
+              Title: "Mine"
+            """);
     }
 
     [Fact]
@@ -327,8 +363,11 @@ public class RebaseTests
         overlay.ResolveConflict("Title", KVConflictResolution.Theirs);
         overlay.FinishRebase();
 
-        Effective(overlay, "Title").Should().Be("Theirs");
-        overlay.Changes.Should().NotContainKey("Title");
+        InlineSnapshot.Validate(RebaseText.Result(overlay), """
+            Data:
+              Title: "Theirs"
+            Draft:
+            """);
     }
 
     // A rebase only chooses a side: a value of one's own is an edit after it (the former Custom choice, 3).
@@ -386,10 +425,13 @@ public class RebaseTests
         overlay.Remove("Items/a");
         var v2 = Snapshot(("Items/a/Name", "N2"), ("Items/a/Qty", "1"));
 
-        Rebase(overlay, v2).Should().Be(KVRebaseOutcome.HasUnresolvedConflicts);
-        overlay.Conflicts.Should().ContainSingle();
-        overlay.Conflicts[0].Path.Should().Be("Items/a");
-        overlay.Conflicts[0].Kind.Should().Be(KVConflictKind.DeleteEdit);
+        InlineSnapshot.Validate(RebaseText.Review(Rebase(overlay, v2), overlay), """
+            HasUnresolvedConflicts
+            Items/a: DeleteEdit (conflict, Unresolved)
+              base:   true
+              theirs: true
+              mine:   (none)
+            """);
     }
 
     [Fact]
@@ -404,7 +446,11 @@ public class RebaseTests
         overlay.ResolveConflict("Items/a", KVConflictResolution.Ours);
         overlay.FinishRebase();
 
-        overlay.IsRemoved("Items/a/Name").Should().BeTrue();
+        InlineSnapshot.Validate(RebaseText.Result(overlay), """
+            Data:
+            Draft:
+              Items/a: (deleted)
+            """);
     }
 
     [Fact]
@@ -419,8 +465,12 @@ public class RebaseTests
         overlay.ResolveConflict("Items/a", KVConflictResolution.Theirs);
         overlay.FinishRebase();
 
-        overlay.IsRemoved("Items/a/Name").Should().BeFalse();
-        Effective(overlay, "Items/a/Name").Should().Be("N2");
+        InlineSnapshot.Validate(RebaseText.Result(overlay), """
+            Data:
+              Items/a/Name: "N2"
+              Items/a/Qty: "1"
+            Draft:
+            """);
     }
 
     // ── Cancel / reset ──────────────────────────────────────────────────────
@@ -467,15 +517,14 @@ public class RebaseTests
         overlay.Set("Claimant/FullName", "John");
         var v2 = Snapshot(("Claimant/$type", "COMPANY"), ("Claimant/CompanyName", "Acme"));
 
-        Rebase(overlay, v2).Should().Be(KVRebaseOutcome.HasUnresolvedConflicts);
-
         // One conflict, recorded at the node — not at $type, and no granular field rows.
-        overlay.Conflicts.Should().ContainSingle();
-        var conflict = overlay.Conflicts[0];
-        conflict.Path.Should().Be("Claimant");
-        conflict.Kind.Should().Be(KVConflictKind.Structural);
-        (conflict.OursValue?.Value as string).Should().Be("PERSON");
-        (conflict.MainValue?.Value as string).Should().Be("COMPANY");
+        InlineSnapshot.Validate(RebaseText.Review(Rebase(overlay, v2), overlay), """
+            HasUnresolvedConflicts
+            Claimant: Structural (conflict, Unresolved)
+              base:   (none)
+              theirs: "COMPANY"
+              mine:   "PERSON"
+            """);
     }
 
     [Fact]
@@ -491,12 +540,16 @@ public class RebaseTests
         overlay.ResolveConflict("Claimant", KVConflictResolution.Ours);
         overlay.FinishRebase();
 
-        Effective(overlay, "Claimant/$type").Should().Be("PERSON");
-        Effective(overlay, "Claimant/FullName").Should().Be("John");
-
         // The target's COMPANY field must not bleed through onto our PERSON node.
-        overlay.IsRemoved("Claimant/CompanyName").Should().BeTrue();
-        Effective(overlay, "Claimant/CompanyName").Should().BeNull();
+        InlineSnapshot.Validate(RebaseText.Result(overlay), """
+            Data:
+              Claimant/$type: "PERSON"
+              Claimant/FullName: "John"
+            Draft:
+              Claimant/$type: "PERSON"
+              Claimant/CompanyName: (deleted)
+              Claimant/FullName: "John"
+            """);
     }
 
     [Fact]
@@ -507,14 +560,13 @@ public class RebaseTests
         overlay.Set("Claimant/FullName", "Ann B.");
         var v2 = Snapshot(("Claimant/$type", "COMPANY"), ("Claimant/CompanyName", "Acme"));
 
-        Rebase(overlay, v2).Should().Be(KVRebaseOutcome.HasUnresolvedConflicts);
-
-        var conflict = overlay.Conflicts.Should().ContainSingle().Subject;
-        conflict.Path.Should().Be("Claimant");
-        conflict.Kind.Should().Be(KVConflictKind.Structural);
-        conflict.BaseValue!.Value.Should().Be("PERSON");
-        conflict.MainValue!.Value.Should().Be("COMPANY");
-        conflict.OursValue!.Value.Should().Be("PERSON");
+        InlineSnapshot.Validate(RebaseText.Review(Rebase(overlay, v2), overlay), """
+            HasUnresolvedConflicts
+            Claimant: Structural (conflict, Unresolved)
+              base:   "PERSON"
+              theirs: "COMPANY"
+              mine:   "PERSON"
+            """);
     }
 
     [Fact]
@@ -562,9 +614,12 @@ public class RebaseTests
         overlay.ResolveConflict("Claimant", KVConflictResolution.Theirs);
         overlay.FinishRebase();
 
-        Effective(overlay, "Claimant/$type").Should().Be("COMPANY");
-        Effective(overlay, "Claimant/CompanyName").Should().Be("Acme");
-        Effective(overlay, "Claimant/FullName").Should().BeNull();
+        InlineSnapshot.Validate(RebaseText.Result(overlay), """
+            Data:
+              Claimant/$type: "COMPANY"
+              Claimant/CompanyName: "Acme"
+            Draft:
+            """);
     }
 
     [Fact]
@@ -575,11 +630,13 @@ public class RebaseTests
         overlay.Set("Title", "B");
         var v2 = Snapshot(("Claimant/$type", "COMPANY"), ("Claimant/CompanyName", "Acme"), ("Title", "A"));
 
-        Rebase(overlay, v2).Should().Be(KVRebaseOutcome.CanAutomerge);
-
-        var conflict = overlay.Conflicts.Should().ContainSingle().Subject;
-        conflict.Path.Should().Be("Claimant");
-        conflict.Kind.Should().Be(KVConflictKind.Incoming);
+        InlineSnapshot.Validate(RebaseText.Review(Rebase(overlay, v2), overlay), """
+            CanAutomerge
+            Claimant: Incoming (incoming, Theirs)
+              base:   "PERSON"
+              theirs: "COMPANY"
+              mine:   (none)
+            """);
     }
 
     [Fact]
@@ -595,9 +652,12 @@ public class RebaseTests
         overlay.ResolveConflict("Claimant", KVConflictResolution.Theirs);
         overlay.FinishRebase();
 
-        Effective(overlay, "Claimant/$type").Should().Be("COMPANY");
-        Effective(overlay, "Claimant/CompanyName").Should().Be("Acme");
-        Effective(overlay, "Claimant/FullName").Should().BeNull();
+        InlineSnapshot.Validate(RebaseText.Result(overlay), """
+            Data:
+              Claimant/$type: "COMPANY"
+              Claimant/CompanyName: "Acme"
+            Draft:
+            """);
     }
 
     // Upstream switched the type of nested nodes at several levels and the draft edited the innermost one:
@@ -623,11 +683,13 @@ public class RebaseTests
         var v2 = v1.Clone();
         v2.Apply(commit);
 
-        overlay.BeginRebase(v2, [commit]).Should().Be(KVRebaseOutcome.HasUnresolvedConflicts);
-
-        var conflict = overlay.Conflicts.Should().ContainSingle().Subject;
-        conflict.Path.Should().Be("Contact");
-        conflict.Kind.Should().Be(KVConflictKind.Structural);
+        InlineSnapshot.Validate(RebaseText.Review(overlay.BeginRebase(v2, [commit]), overlay), """
+            HasUnresolvedConflicts
+            Contact: Structural (conflict, Unresolved)
+              base:   "PERSON"
+              theirs: "COMPANY"
+              mine:   "PERSON"
+            """);
     }
 
     // Both sides switched a node and the node inside it, to different types: one whole-node choice at the
@@ -691,11 +753,13 @@ public class RebaseTests
         var v2 = v1.Clone();
         v2.Apply(commit);
 
-        overlay.BeginRebase(v2, [commit]);
-
-        var conflict = overlay.Conflicts.Should().ContainSingle().Subject;
-        conflict.Path.Should().Be("Contact");
-        conflict.Kind.Should().Be(KVConflictKind.Structural);
+        InlineSnapshot.Validate(RebaseText.Review(overlay.BeginRebase(v2, [commit]), overlay), """
+            HasUnresolvedConflicts
+            Contact: Structural (conflict, Unresolved)
+              base:   "PERSON"
+              theirs: "AGENCY"
+              mine:   "PERSON"
+            """);
     }
 
     // Both kept the outer type and switched the inner one differently: only the inner node is a choice.
@@ -707,11 +771,13 @@ public class RebaseTests
         overlay.Set("Contact/Inner/$type", "BRANCH");
         var v2 = Snapshot(("Contact/$type", "PERSON"), ("Contact/Name", "Ann"), ("Contact/Inner/$type", "DESK"));
 
-        Rebase(overlay, v2);
-
-        var conflict = overlay.Conflicts.Should().ContainSingle().Subject;
-        conflict.Path.Should().Be("Contact/Inner");
-        conflict.Kind.Should().Be(KVConflictKind.Structural);
+        InlineSnapshot.Validate(RebaseText.Review(Rebase(overlay, v2), overlay), """
+            HasUnresolvedConflicts
+            Contact/Inner: Structural (conflict, Unresolved)
+              base:   "HOME"
+              theirs: "DESK"
+              mine:   "BRANCH"
+            """);
     }
 
     // B vs C where the fields differ too (some, or all): still one whole-node choice, no field conflicts.
@@ -802,10 +868,13 @@ public class RebaseTests
         overlay.Set("Claimant/FullName", "Mine");
         var v2 = Snapshot(("Claimant/$type", "PERSON"), ("Claimant/FullName", "Theirs"));
 
-        Rebase(overlay, v2);
-        overlay.Conflicts.Should().ContainSingle();
-        overlay.Conflicts[0].Path.Should().Be("Claimant/FullName");
-        overlay.Conflicts[0].Kind.Should().Be(KVConflictKind.Value);
+        InlineSnapshot.Validate(RebaseText.Review(Rebase(overlay, v2), overlay), """
+            HasUnresolvedConflicts
+            Claimant/FullName: Value (conflict, Unresolved)
+              base:   "Base"
+              theirs: "Theirs"
+              mine:   "Mine"
+            """);
     }
 
     // ── Collection membership: non-overlapping additions auto-merge ──────────
@@ -852,11 +921,24 @@ public class RebaseTests
         overlay.Set("Col/$items", Items("b", "a")); // MOVE
         var v2 = SnapshotV(("Col/$items", Items("a", "b")), ("Col/a/Name", "A2"), ("Col/b/Name", "B"));
 
-        Rebase(overlay, v2).Should().Be(KVRebaseOutcome.CanAutomerge);
+        InlineSnapshot.Validate(RebaseText.Review(Rebase(overlay, v2), overlay), """
+            CanAutomerge
+            Col/a/Name: Incoming (incoming, Theirs)
+              base:   "A"
+              theirs: "A2"
+              mine:   (none)
+            """);
+
         overlay.FinishRebase();
 
-        EffectiveItems(overlay, "Col/$items").Should().Equal("b", "a");
-        Effective(overlay, "Col/a/Name").Should().Be("A2");
+        InlineSnapshot.Validate(RebaseText.Result(overlay), """
+            Data:
+              Col/$items: ["b","a"]
+              Col/a/Name: "A2"
+              Col/b/Name: "B"
+            Draft:
+              Col/$items: ["b","a"]
+            """);
     }
 
     [Fact]
@@ -977,12 +1059,27 @@ public class RebaseTests
             ("Animals/Snake/$type", "Snake"),
             ("Animals/Lizard/$type", "Lizard"));
 
-        Rebase(overlay, v2).Should().Be(KVRebaseOutcome.CanAutomerge);
-        overlay.HasUnresolvedConflicts.Should().BeFalse();
+        InlineSnapshot.Validate(RebaseText.Review(Rebase(overlay, v2), overlay), """
+            CanAutomerge
+            Animals/Lizard/$type: Converged (fixed, Theirs)
+              base:   (none)
+              theirs: "Lizard"
+              mine:   "Lizard"
+            Animals/Snake/$type: Converged (fixed, Theirs)
+              base:   (none)
+              theirs: "Snake"
+              mine:   "Snake"
+            """);
 
         overlay.FinishRebase();
-        EffectiveItems(overlay, "Animals/$items").Should().Equal("Snake", "Lizard");
-        Effective(overlay, "Animals/Snake/$type").Should().Be("Snake");
+
+        InlineSnapshot.Validate(RebaseText.Result(overlay), """
+            Data:
+              Animals/$items: ["Snake","Lizard"]
+              Animals/Lizard/$type: "Lizard"
+              Animals/Snake/$type: "Snake"
+            Draft:
+            """);
     }
 
     [Fact]
@@ -998,10 +1095,17 @@ public class RebaseTests
             ("Animals/Snake/$type", "Snake"),
             ("Animals/Snake/Name", "Kaa"));
 
-        Rebase(overlay, v2);
-
-        overlay.HasUnresolvedConflicts.Should().BeTrue();
-        overlay.Conflicts.Should().Contain(c => c.Path == "Animals/Snake/Name" && c.RequiresResolution);
+        InlineSnapshot.Validate(RebaseText.Review(Rebase(overlay, v2), overlay), """
+            HasUnresolvedConflicts
+            Animals/Snake/$type: Converged (fixed, Theirs)
+              base:   (none)
+              theirs: "Snake"
+              mine:   "Snake"
+            Animals/Snake/Name: Value (conflict, Unresolved)
+              base:   (none)
+              theirs: "Kaa"
+              mine:   "Monty"
+            """);
     }
 
     [Fact]
@@ -1017,8 +1121,15 @@ public class RebaseTests
         overlay.ResolveConflict("Col/y", KVConflictResolution.Ours); // reject the incoming item
         overlay.FinishRebase();
 
-        EffectiveItems(overlay, "Col/$items").Should().BeEquivalentTo(new[] { "a", "x" }); // y dropped
-        overlay.IsRemoved("Col/y/Name").Should().BeTrue();
+        InlineSnapshot.Validate(RebaseText.Result(overlay), """
+            Data:
+              Col/$items: ["a","x"]
+              Col/x/Name: "item x"
+            Draft:
+              Col/$items: ["a","x"]
+              Col/x/Name: "item x"
+              Col/y/Name: (deleted)
+            """);
     }
 
     [Fact]
@@ -1045,9 +1156,16 @@ public class RebaseTests
         overlay.Remove("Col/b");               // tombstone the item subtree
         var v2 = SnapshotV(("Col/$items", Items("a"))); // target committed the same removal
 
-        Rebase(overlay, v2).Should().Be(KVRebaseOutcome.CanAutomerge);
+        InlineSnapshot.Validate(RebaseText.Review(Rebase(overlay, v2), overlay), "CanAutomerge");
+
         overlay.FinishRebase();
-        EffectiveItems(overlay, "Col/$items").Should().Equal(new[] { "a" });
+
+        InlineSnapshot.Validate(RebaseText.Result(overlay), """
+            Data:
+              Col/$items: ["a"]
+            Draft:
+              Col/b: (deleted)
+            """);
     }
 
     // ── Case A: ours deleted an item, target modified it ─────────────────────
@@ -1061,13 +1179,13 @@ public class RebaseTests
         overlay.Remove("Col/x");            // tombstone
         var v2 = SnapshotV(("Col/$items", Items("x")), ("Col/x/Name", "updated by target"));
 
-        Rebase(overlay, v2).Should().Be(KVRebaseOutcome.HasUnresolvedConflicts);
-
-        overlay.Conflicts.Should().ContainSingle();
-        var c = overlay.Conflicts[0];
-        c.Path.Should().Be("Col/x");
-        c.Kind.Should().Be(KVConflictKind.DeleteEdit);
-        c.OursValue.Should().BeNull(); // we deleted it
+        InlineSnapshot.Validate(RebaseText.Review(Rebase(overlay, v2), overlay), """
+            HasUnresolvedConflicts
+            Col/x: DeleteEdit (conflict, Unresolved)
+              base:   true
+              theirs: true
+              mine:   (none)
+            """);
     }
 
     [Fact]
@@ -1083,8 +1201,13 @@ public class RebaseTests
         overlay.ResolveConflict("Col/x", KVConflictResolution.Ours);
         overlay.FinishRebase();
 
-        overlay.IsRemoved("Col/x").Should().BeTrue();
-        EffectiveItems(overlay, "Col/$items").Should().BeEmpty();
+        InlineSnapshot.Validate(RebaseText.Result(overlay), """
+            Data:
+              Col/$items: []
+            Draft:
+              Col/$items: []
+              Col/x: (deleted)
+            """);
     }
 
     [Fact]
@@ -1100,9 +1223,12 @@ public class RebaseTests
         overlay.ResolveConflict("Col/x", KVConflictResolution.Theirs);
         overlay.FinishRebase();
 
-        overlay.IsRemoved("Col/x").Should().BeFalse();
-        Effective(overlay, "Col/x/Name").Should().Be("updated");
-        EffectiveItems(overlay, "Col/$items").Should().Contain("x");
+        InlineSnapshot.Validate(RebaseText.Result(overlay), """
+            Data:
+              Col/$items: ["x"]
+              Col/x/Name: "updated"
+            Draft:
+            """);
     }
 
     // ── Case B: target deleted an item, ours modified it ─────────────────────
@@ -1116,14 +1242,13 @@ public class RebaseTests
         overlay.Set("Col/x/Name", "our edit");
         var v2 = SnapshotV(("Col/$items", Items())); // target deleted x
 
-        Rebase(overlay, v2).Should().Be(KVRebaseOutcome.HasUnresolvedConflicts);
-
-        overlay.Conflicts.Should().ContainSingle();
-        var c = overlay.Conflicts[0];
-        c.Path.Should().Be("Col/x");
-        c.Kind.Should().Be(KVConflictKind.DeleteEdit);
-        c.OursValue.Should().NotBeNull(); // marker: ours has edits
-        c.MainValue.Should().BeNull();    // target deleted it
+        InlineSnapshot.Validate(RebaseText.Review(Rebase(overlay, v2), overlay), """
+            HasUnresolvedConflicts
+            Col/x: DeleteEdit (conflict, Unresolved)
+              base:   true
+              theirs: (none)
+              mine:   true
+            """);
     }
 
     [Fact]
@@ -1169,8 +1294,11 @@ public class RebaseTests
         overlay.ResolveConflict("Col/x", KVConflictResolution.Theirs);
         overlay.FinishRebase();
 
-        overlay.Changes.Should().NotContainKey("Col/x/Name");
-        EffectiveItems(overlay, "Col/$items").Should().BeEmpty();
+        InlineSnapshot.Validate(RebaseText.Result(overlay), """
+            Data:
+              Col/$items: []
+            Draft:
+            """);
     }
 
     // ── Same item, both sides modified → field-level conflicts ───────────────
@@ -1183,12 +1311,14 @@ public class RebaseTests
         overlay.Set("Col/x/Name", "ours");
         var v2 = SnapshotV(("Col/$items", Items("x")), ("Col/x/Name", "theirs"));
 
-        Rebase(overlay, v2).Should().Be(KVRebaseOutcome.HasUnresolvedConflicts);
-
         // Conflict at the FIELD, not at the item or the $items array.
-        overlay.Conflicts.Should().ContainSingle();
-        overlay.Conflicts[0].Path.Should().Be("Col/x/Name");
-        overlay.Conflicts[0].Kind.Should().Be(KVConflictKind.Value);
+        InlineSnapshot.Validate(RebaseText.Review(Rebase(overlay, v2), overlay), """
+            HasUnresolvedConflicts
+            Col/x/Name: Value (conflict, Unresolved)
+              base:   "base"
+              theirs: "theirs"
+              mine:   "ours"
+            """);
     }
 
     [Fact]
@@ -1200,15 +1330,22 @@ public class RebaseTests
         overlay.Set("Col/x/Name", "same");
         var v2 = SnapshotV(("Col/$items", Items("x")), ("Col/x/Name", "same"));
 
-        Rebase(overlay, v2).Should().Be(KVRebaseOutcome.CanAutomerge);
-        overlay.Conflicts.Should().ContainSingle();
-        overlay.Conflicts[0].Path.Should().Be("Col/x/Name");
-        overlay.Conflicts[0].Kind.Should().Be(KVConflictKind.Converged);
-        overlay.Conflicts[0].IsFixed.Should().BeTrue();
-        overlay.Conflicts[0].RequiresResolution.Should().BeFalse();
+        InlineSnapshot.Validate(RebaseText.Review(Rebase(overlay, v2), overlay), """
+            CanAutomerge
+            Col/x/Name: Converged (fixed, Theirs)
+              base:   "old"
+              theirs: "same"
+              mine:   "same"
+            """);
 
         overlay.FinishRebase();
-        Effective(overlay, "Col/x/Name").Should().Be("same");
+
+        InlineSnapshot.Validate(RebaseText.Result(overlay), """
+            Data:
+              Col/$items: ["x"]
+              Col/x/Name: "same"
+            Draft:
+            """);
     }
 
     // ── Mutual deletions auto-merge ───────────────────────────────────────────
@@ -1223,11 +1360,16 @@ public class RebaseTests
         overlay.Remove("Col/x"); // tombstone
         var v2 = SnapshotV(("Col/$items", Items("a"))); // target also deleted x
 
-        var outcome = Rebase(overlay, v2);
+        InlineSnapshot.Validate(RebaseText.Review(Rebase(overlay, v2), overlay), "CanAutomerge");
 
-        outcome.Should().Be(KVRebaseOutcome.CanAutomerge);
         overlay.FinishRebase();
-        EffectiveItems(overlay, "Col/$items").Should().Equal(new[] { "a" });
+
+        InlineSnapshot.Validate(RebaseText.Result(overlay), """
+            Data:
+              Col/$items: ["a"]
+            Draft:
+              Col/x: (deleted)
+            """);
     }
 
     [Fact]
@@ -1239,11 +1381,15 @@ public class RebaseTests
         overlay.Remove("Claimant"); // we DROPped it — tombstone
         var v2 = Snapshot(); // target also DROPped (snapshot has nothing for Claimant)
 
-        var outcome = Rebase(overlay, v2);
+        InlineSnapshot.Validate(RebaseText.Review(Rebase(overlay, v2), overlay), "CanAutomerge");
 
-        outcome.Should().Be(KVRebaseOutcome.CanAutomerge);
         overlay.FinishRebase();
-        overlay.IsRemoved("Claimant").Should().BeTrue();
+
+        InlineSnapshot.Validate(RebaseText.Result(overlay), """
+            Data:
+            Draft:
+              Claimant: (deleted)
+            """);
     }
 
     [Fact]
@@ -1255,11 +1401,13 @@ public class RebaseTests
         overlay.Remove("Claimant");
         var v2 = Snapshot(("Claimant/$type", "PERSON"), ("Claimant/FullName", "Jane"));
 
-        Rebase(overlay, v2).Should().Be(KVRebaseOutcome.HasUnresolvedConflicts);
-        overlay.Conflicts.Should().ContainSingle();
-        overlay.Conflicts[0].Path.Should().Be("Claimant");
-        overlay.Conflicts[0].Kind.Should().Be(KVConflictKind.DeleteEdit);
-        overlay.Conflicts[0].OursValue.Should().BeNull();
+        InlineSnapshot.Validate(RebaseText.Review(Rebase(overlay, v2), overlay), """
+            HasUnresolvedConflicts
+            Claimant: DeleteEdit (conflict, Unresolved)
+              base:   "PERSON"
+              theirs: "PERSON"
+              mine:   (none)
+            """);
     }
 
     [Fact]
@@ -1271,14 +1419,22 @@ public class RebaseTests
         overlay.Remove("Claimant");
         var v2 = Snapshot(("Title", "B")); // target dropped Claimant AND edited Title
 
-        Rebase(overlay, v2).Should().Be(KVRebaseOutcome.CanAutomerge);
-        overlay.Conflicts.Should().ContainSingle();
-        overlay.Conflicts[0].Path.Should().Be("Title");
-        overlay.Conflicts[0].Kind.Should().Be(KVConflictKind.Incoming);
+        InlineSnapshot.Validate(RebaseText.Review(Rebase(overlay, v2), overlay), """
+            CanAutomerge
+            Title: Incoming (incoming, Theirs)
+              base:   "A"
+              theirs: "B"
+              mine:   (none)
+            """);
 
         overlay.FinishRebase(); // accept the incoming Title
-        overlay.IsRemoved("Claimant").Should().BeTrue();
-        Effective(overlay, "Title").Should().Be("B");
+
+        InlineSnapshot.Validate(RebaseText.Result(overlay), """
+            Data:
+              Title: "B"
+            Draft:
+              Claimant: (deleted)
+            """);
     }
 
     // ── Commit-driven: fold, zero-change, prefix tombstones ──────────────────
@@ -1299,13 +1455,17 @@ public class RebaseTests
         var target = afterC1.Clone();
         target.Apply(c2);
 
-        var outcome = overlay.BeginRebase(target, [c1, c2]);
+        InlineSnapshot.Validate(RebaseText.Review(overlay.BeginRebase(target, [c1, c2]), overlay), "CanAutomerge");
 
-        outcome.Should().Be(KVRebaseOutcome.CanAutomerge);
-        overlay.Conflicts.Should().BeEmpty(); // net-zero fold → nothing to review
         overlay.FinishRebase();
-        Effective(overlay, "Title").Should().Be("A");
-        Effective(overlay, "Desc").Should().Be("my draft");
+
+        InlineSnapshot.Validate(RebaseText.Result(overlay), """
+            Data:
+              Desc: "my draft"
+              Title: "A"
+            Draft:
+              Desc: "my draft"
+            """);
     }
 
     [Fact]
@@ -1323,10 +1483,13 @@ public class RebaseTests
         var target = afterC1.Clone();
         target.Apply(c2);
 
-        overlay.BeginRebase(target, [c1, c2]).Should().Be(KVRebaseOutcome.CanAutomerge);
-        overlay.Conflicts.Should().ContainSingle();
-        overlay.Conflicts[0].Path.Should().Be("Foo");
-        overlay.Conflicts[0].Kind.Should().Be(KVConflictKind.Incoming);
+        InlineSnapshot.Validate(RebaseText.Review(overlay.BeginRebase(target, [c1, c2]), overlay), """
+            CanAutomerge
+            Foo: Incoming (incoming, Theirs)
+              base:   (none)
+              theirs: "1"
+              mine:   (none)
+            """);
     }
 
     [Fact]
@@ -1342,9 +1505,13 @@ public class RebaseTests
         var target = v1.Clone();
         target.Apply(c1);
 
-        overlay.BeginRebase(target, [c1]).Should().Be(KVRebaseOutcome.HasUnresolvedConflicts);
-        overlay.Conflicts.Should().Contain(c =>
-            c.RequiresResolution && KVPath.IsSameOrDescendant(c.Path, "Claimant"));
+        InlineSnapshot.Validate(RebaseText.Review(overlay.BeginRebase(target, [c1]), overlay), """
+            HasUnresolvedConflicts
+            Claimant: DeleteEdit (conflict, Unresolved)
+              base:   "PERSON"
+              theirs: (none)
+              mine:   "PERSON"
+            """);
     }
 
     [Fact]
@@ -1383,16 +1550,14 @@ public class RebaseTests
         var overlay = DraftOverPersonClaimant();
         var v2 = Snapshot(("Title", "A"), ("Claimant/$type", "COMPANY"), ("Claimant/CompanyName", "Acme"));
 
-        Rebase(overlay, v2).Should().Be(KVRebaseOutcome.CanAutomerge);
-
         // One entry at the node; the $type and field changes beneath it are not listed separately.
-        var incoming = overlay.Conflicts.Should().ContainSingle().Subject;
-        incoming.Path.Should().Be("Claimant");
-        incoming.Kind.Should().Be(KVConflictKind.Incoming);
-        incoming.RequiresResolution.Should().BeFalse();
-        incoming.Resolution.Should().Be(KVConflictResolution.Theirs);
-        (incoming.BaseValue?.Value as string).Should().Be("PERSON");
-        (incoming.MainValue?.Value as string).Should().Be("COMPANY");
+        InlineSnapshot.Validate(RebaseText.Review(Rebase(overlay, v2), overlay), """
+            CanAutomerge
+            Claimant: Incoming (incoming, Theirs)
+              base:   "PERSON"
+              theirs: "COMPANY"
+              mine:   (none)
+            """);
     }
 
     [Fact]
@@ -1404,10 +1569,14 @@ public class RebaseTests
         Rebase(overlay, v2);
         overlay.FinishRebase();
 
-        Effective(overlay, "Claimant/$type").Should().Be("COMPANY");
-        Effective(overlay, "Claimant/CompanyName").Should().Be("Acme");
-        Effective(overlay, "Claimant/FullName").Should().BeNull();
-        Effective(overlay, "Title").Should().Be("Mine");
+        InlineSnapshot.Validate(RebaseText.Result(overlay), """
+            Data:
+              Claimant/$type: "COMPANY"
+              Claimant/CompanyName: "Acme"
+              Title: "Mine"
+            Draft:
+              Title: "Mine"
+            """);
     }
 
     [Fact]
@@ -1420,10 +1589,17 @@ public class RebaseTests
         overlay.ResolveConflict("Claimant", KVConflictResolution.Ours);
         overlay.FinishRebase();
 
-        Effective(overlay, "Claimant/$type").Should().Be("PERSON");
-        Effective(overlay, "Claimant/FullName").Should().Be("John");
-        overlay.IsRemoved("Claimant/CompanyName").Should().BeTrue();
-        Effective(overlay, "Title").Should().Be("Mine");
+        InlineSnapshot.Validate(RebaseText.Result(overlay), """
+            Data:
+              Claimant/$type: "PERSON"
+              Claimant/FullName: "John"
+              Title: "Mine"
+            Draft:
+              Claimant/$type: "PERSON"
+              Claimant/CompanyName: (deleted)
+              Claimant/FullName: "John"
+              Title: "Mine"
+            """);
     }
 
     // ── Incoming item removal (target deleted an item the draft left untouched) ──
@@ -1434,14 +1610,13 @@ public class RebaseTests
         var overlay = DraftOverCollection(("Col/b/Name", "item b"));
         var v2 = SnapshotV(("Title", "A"), ("Col/$items", Items("a")));
 
-        Rebase(overlay, v2).Should().Be(KVRebaseOutcome.CanAutomerge);
-
-        var incoming = overlay.Conflicts.Should().ContainSingle().Subject;
-        incoming.Path.Should().Be("Col/b");
-        incoming.Kind.Should().Be(KVConflictKind.IncomingItem);
-        incoming.RequiresResolution.Should().BeFalse();
-        incoming.BaseValue?.Value.Should().Be(true);
-        incoming.MainValue.Should().BeNull();
+        InlineSnapshot.Validate(RebaseText.Review(Rebase(overlay, v2), overlay), """
+            CanAutomerge
+            Col/b: IncomingItem (incoming, Theirs)
+              base:   true
+              theirs: (none)
+              mine:   (none)
+            """);
     }
 
     [Fact]
@@ -1453,9 +1628,13 @@ public class RebaseTests
         Rebase(overlay, v2);
         overlay.FinishRebase();
 
-        EffectiveItems(overlay, "Col/$items").Should().Equal("a");
-        Effective(overlay, "Col/b/Name").Should().BeNull();
-        Effective(overlay, "Title").Should().Be("Mine");
+        InlineSnapshot.Validate(RebaseText.Result(overlay), """
+            Data:
+              Col/$items: ["a"]
+              Title: "Mine"
+            Draft:
+              Title: "Mine"
+            """);
     }
 
     [Fact]
@@ -1468,8 +1647,16 @@ public class RebaseTests
         overlay.ResolveConflict("Col/b", KVConflictResolution.Ours);
         overlay.FinishRebase();
 
-        EffectiveItems(overlay, "Col/$items").Should().Equal("a", "b");
-        Effective(overlay, "Col/b/Name").Should().Be("item b");
+        InlineSnapshot.Validate(RebaseText.Result(overlay), """
+            Data:
+              Col/$items: ["a","b"]
+              Col/b/Name: "item b"
+              Title: "Mine"
+            Draft:
+              Col/$items: ["a","b"]
+              Col/b/Name: "item b"
+              Title: "Mine"
+            """);
     }
 
     [Fact]
@@ -1483,7 +1670,14 @@ public class RebaseTests
         overlay.ResolveConflict("Col/b", KVConflictResolution.Ours);
         overlay.FinishRebase();
 
-        EffectiveItems(overlay, "Col/$items").Should().Equal("a", "b");
+        InlineSnapshot.Validate(RebaseText.Result(overlay), """
+            Data:
+              Col/$items: ["a","b"]
+              Title: "Mine"
+            Draft:
+              Col/$items: ["a","b"]
+              Title: "Mine"
+            """);
     }
 
     [Fact]
@@ -1496,8 +1690,15 @@ public class RebaseTests
         overlay.Changes.Should().NotContainKey("Col/$items");
         overlay.FinishRebase();
 
-        EffectiveItems(overlay, "Col/$items").Should().Equal("a", "b");
-        overlay.Changes.Keys.Should().Equal("Title");
+        InlineSnapshot.Validate(RebaseText.Result(overlay), """
+            Data:
+              Col/$items: ["a","b"]
+              Col/b/Name: "item b"
+              Desc: "upstream"
+              Title: "Mine"
+            Draft:
+              Title: "Mine"
+            """);
     }
 
     [Fact]
@@ -1506,11 +1707,25 @@ public class RebaseTests
         var overlay = DraftOverCollection(("Col/b/Name", "item b"));
         var v2 = SnapshotV(("Title", "A"), ("Col/$items", Items("a", "b", "c")), ("Col/b/Name", "item b"), ("Col/c/Name", "item c"));
 
-        Rebase(overlay, v2);
-        overlay.Conflicts.Should().ContainSingle().Which.Path.Should().Be("Col/c");
+        InlineSnapshot.Validate(RebaseText.Review(Rebase(overlay, v2), overlay), """
+            CanAutomerge
+            Col/c: IncomingItem (incoming, Theirs)
+              base:   (none)
+              theirs: true
+              mine:   (none)
+            """);
+
         overlay.FinishRebase();
 
-        EffectiveItems(overlay, "Col/$items").Should().Equal("a", "b", "c");
+        InlineSnapshot.Validate(RebaseText.Result(overlay), """
+            Data:
+              Col/$items: ["a","b","c"]
+              Col/b/Name: "item b"
+              Col/c/Name: "item c"
+              Title: "Mine"
+            Draft:
+              Title: "Mine"
+            """);
     }
 
     // ── $items order ──
@@ -1523,10 +1738,16 @@ public class RebaseTests
         overlay.Set("Col/$items", Items("a", "b", "c", "y", "x"));
         var v2 = SnapshotV(("Col/$items", Items("c", "b", "a")));
 
-        Rebase(overlay, v2).Should().Be(KVRebaseOutcome.CanAutomerge);
+        InlineSnapshot.Validate(RebaseText.Review(Rebase(overlay, v2), overlay), "CanAutomerge");
+
         overlay.FinishRebase();
 
-        EffectiveItems(overlay, "Col/$items").Should().Equal("c", "b", "a", "y", "x");
+        InlineSnapshot.Validate(RebaseText.Result(overlay), """
+            Data:
+              Col/$items: ["c","b","a","y","x"]
+            Draft:
+              Col/$items: ["c","b","a","y","x"]
+            """);
     }
 
     [Fact]
@@ -1539,9 +1760,18 @@ public class RebaseTests
         overlay.Set("Col/$items", Items("c", "b", "a", "z"));
         var v2 = SnapshotV(("Col/$items", Items("b")));
 
-        Rebase(overlay, v2);
+        InlineSnapshot.Validate(RebaseText.Review(Rebase(overlay, v2), overlay), """
+            HasUnresolvedConflicts
+            Col/a: DeleteEdit (conflict, Unresolved)
+              base:   true
+              theirs: (none)
+              mine:   true
+            Col/c: DeleteEdit (conflict, Unresolved)
+              base:   true
+              theirs: (none)
+              mine:   true
+            """);
 
-        overlay.Conflicts.Select(c => c.Path).Should().Equal("Col/a", "Col/c");
         EffectiveItems(overlay, "Col/$items").Should().Equal("b", "z", "c", "a");
     }
 
