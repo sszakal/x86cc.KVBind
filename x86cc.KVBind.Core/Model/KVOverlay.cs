@@ -188,26 +188,7 @@ public sealed class KVOverlay
     // True if path or any ancestor has a tombstone.
     public bool IsRemoved(string path) => this.IsRemoved(path.AsSpan());
 
-    // Walk the path and its ancestors over a span, probing via the dictionary's span alternate lookup so
-    // the common (no-tombstone) case allocates nothing — instead of slicing a new substring per level.
-    public bool IsRemoved(ReadOnlySpan<char> path)
-    {
-        if (this.Changes.Count == 0) return false;
-
-        var lookup = this.Changes;
-        if (lookup.TryGetValue(path, out var exact) && exact == KVValue.Tombstone) return true;
-
-        var span = path;
-        var slash = span.LastIndexOf('/');
-        while (slash >= 0)
-        {
-            span = span[..slash];
-            if (lookup.TryGetValue(span, out var v) && v == KVValue.Tombstone) return true;
-            slash = span.LastIndexOf('/');
-        }
-
-        return false;
-    }
+    public bool IsRemoved(ReadOnlySpan<char> path) => this.Changes.IsDeleted(path);
 
     // Remove a direct tombstone at this path (un-delete without touching descendants).
     public void RestorePath(string path)
@@ -410,7 +391,7 @@ public sealed class KVOverlay
 
     // The value of one field under a parent path (empty for a root field): the same as TryGet on the joined
     // path, which reading a property would otherwise put together only for the store to split it again.
-    internal bool TryGet(string parent, ReadOnlySpan<char> field, out KVValue? value)
+    internal bool TryGet(string parent, ReadOnlySpan<char> field, ref KVDictionary.Place? draftPlace, ref KVDictionary.Place? snapshotPlace, out KVValue? value)
     {
         if (this.inheritedSource is not null)
         {
@@ -425,7 +406,7 @@ public sealed class KVOverlay
                 return false;
             }
 
-            if (this.Changes.TryGetValue(parent, field, out value))
+            if (this.Changes.TryGetValue(parent, field, ref draftPlace, out value))
             {
                 if (value != KVValue.Tombstone) return true;
                 value = null;
@@ -433,7 +414,7 @@ public sealed class KVOverlay
             }
         }
 
-        return this.Snapshot.Data.TryGetValue(parent, field, out value);
+        return this.Snapshot.Data.TryGetValue(parent, field, ref snapshotPlace, out value);
     }
 
     // Discard, telling the caller whether the item's membership was reverted: Removed when an item the draft

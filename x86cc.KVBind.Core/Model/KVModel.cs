@@ -6,6 +6,10 @@ public class KVModel
 {
     private readonly KVOverlayRef overlayRef;
 
+    // Where this object is in the draft and in the snapshot, remembered between reads.
+    private KVDictionary.Place? draftPlace;
+    private KVDictionary.Place? snapshotPlace;
+
     public KVModel()
         : this(KVOverlayRef.From(KVOverlay.Create(new KVSnapshot(), "system")), string.Empty)
     {
@@ -71,7 +75,7 @@ public class KVModel
         var field = segment.AsSpan().Trim('/');
         return field.Contains('/')
             ? this.Overlay.TryGet(this.ResolveDataPath(segment), out value)
-            : this.Overlay.TryGet(this.DataPath, field, out value);
+            : this.Overlay.TryGet(this.DataPath, field, ref this.draftPlace, ref this.snapshotPlace, out value);
     }
 
     internal void SetValue(string segment, KVValue value)

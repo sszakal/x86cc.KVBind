@@ -1,44 +1,27 @@
 using System;
 using System.Collections.Concurrent;
-using System.Threading;
 
 namespace x86cc.KVBind.Core.Model;
 
-// Field names come from the models, so there are few and every aggregate repeats them: they share one string per
-// name. The pool is bounded because names arrive in documents.
+// The path segments that definitions declare (fields, groups, collections, nested nodes). Every aggregate of a
+// model repeats them, so they share one string each. Only declared names are kept: the item ids between them are
+// unique, and would fill a pool that took any name it saw.
 internal static class KVFieldNames
 {
-    private const int MaxNames = 8192;
-    private const int MaxLength = 64;
-
-    private static readonly ConcurrentDictionary<string, string> Names = new(StringComparer.Ordinal);
-    private static int count;
-
-    public static string Get(ReadOnlySpan<char> name, KVValue value)
+    private static readonly ConcurrentDictionary<string, string> Names = new(StringComparer.Ordinal)
     {
-        // The name of a deleted entry is often an item id; ids are unique and would fill the pool.
-        if (name.Length > MaxLength || value == KVValue.Tombstone)
-        {
-            return name.ToString();
-        }
+        ["$type"] = "$type",
+        ["$items"] = "$items",
+    };
 
-        if (Names.GetAlternateLookup<ReadOnlySpan<char>>().TryGetValue(name, out var pooled))
+    public static void Declare(string path)
+    {
+        foreach (var name in path.Split('/', StringSplitOptions.RemoveEmptyEntries))
         {
-            return pooled;
+            Names.TryAdd(name, name);
         }
-
-        var created = name.ToString();
-        if (Volatile.Read(ref count) >= MaxNames)
-        {
-            return created;
-        }
-
-        if (Names.TryAdd(created, created))
-        {
-            Interlocked.Increment(ref count);
-            return created;
-        }
-
-        return Names[created];
     }
+
+    public static string Get(ReadOnlySpan<char> name) =>
+        Names.GetAlternateLookup<ReadOnlySpan<char>>().TryGetValue(name, out var declared) ? declared : name.ToString();
 }

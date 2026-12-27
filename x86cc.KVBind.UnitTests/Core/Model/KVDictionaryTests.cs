@@ -99,6 +99,21 @@ public class KVDictionaryTests
         JsonSerializer.Deserialize<KVDictionary>("""{"Items\/i1\/Na\u006De":{"t":"s","v":"x"}}""")!["Items/i1/Name"].Value.Should().Be("x");
     }
 
+    // Far deeper than any model: the tree is walked recursively.
+    [Fact]
+    public void AVeryDeepPath_IsStoredCopiedAndRemoved()
+    {
+        var path = string.Join('/', Enumerable.Repeat("n", 1000));
+        var store = new KVDictionary { [path] = "deep", ["n/x"] = "kept" };
+        var copy = new KVDictionary(store);
+
+        AssertSame(JsonSerializer.Deserialize<KVDictionary>(JsonSerializer.Serialize(store))!, new(store, StringComparer.Ordinal));
+        copy.RemoveUnder("n/n");
+
+        copy.Keys.Should().Equal("n/x");
+        store[path].Value.Should().Be("deep");
+    }
+
     [Fact]
     public void MissingAndInvalidPaths_AreReported()
     {
@@ -109,6 +124,65 @@ public class KVDictionaryTests
         ((Action)(() => store["/a"] = "y")).Should().Throw<ArgumentException>("it could not be told apart from 'a'");
         store.ContainsKey("/c").Should().BeFalse();
         store.Remove("/c").Should().BeFalse();
+    }
+
+    [Fact]
+    public void AddingOrRemovingWhileEnumerating_Fails_InsteadOfMissingEntries()
+    {
+        var store = new KVDictionary { ["a"] = "1", ["b"] = "2", ["Items/i1/Name"] = "3" };
+
+        ((Action)(() => { foreach (var path in store.Keys) store[path + "x"] = "new"; })).Should().Throw<InvalidOperationException>();
+        ((Action)(() => { foreach (var path in store.Keys) store.Remove(path); })).Should().Throw<InvalidOperationException>();
+        ((Action)(() => { foreach (var path in store.Keys) store[path] = "replaced"; })).Should().NotThrow("replacing a value does not move anything");
+    }
+
+    [Fact]
+    public void ADeletion_IsListedBeforeWhatWasWrittenBeneathItAgain()
+    {
+        var store = new KVDictionary { ["Items/i1/Parts/p1/Name"] = "new", ["Items/i1/Name"] = "new", ["Items/i1"] = KVValue.Tombstone };
+
+        store.Keys.First().Should().Be("Items/i1");
+        JsonSerializer.Serialize(store).Should().StartWith("""{"Items/i1":""");
+    }
+
+    // As a cache would use it: many requests copy one loaded snapshot at the same time and edit their copy.
+    [Fact]
+    public void ManyThreads_CopyingAndEditingOneSnapshot_NeverDisturbItOrEachOther()
+    {
+        var source = new KVDictionary();
+        for (var i = 0; i < 60; i++)
+        {
+            for (var p = 0; p < 5; p++) source[$"Items/i{i}/Parts/p{p}/Name"] = new KVValue<int>((i * 100) + p);
+        }
+
+        var expected = new Dictionary<string, KVValue>(source, StringComparer.Ordinal);
+        Parallel.For(0, 400, seed =>
+        {
+            var random = new Random(seed);
+            var mine = new Dictionary<string, KVValue>(expected, StringComparer.Ordinal);
+            var copy = new KVDictionary(source);
+            for (var step = 0; step < 60; step++)
+            {
+                var item = $"Items/i{random.Next(70)}";
+                if (random.Next(4) == 0)
+                {
+                    copy.RemoveUnder(item);
+                    foreach (var key in mine.Keys.Where(key => Under(key, item)).ToList()) mine.Remove(key);
+                }
+                else
+                {
+                    var path = $"{item}/Parts/p{random.Next(7)}/Name";
+                    copy[path] = mine[path] = new KVValue<int>(seed);
+                }
+
+                source.TryGetValue("Items/i7/Parts/p3/Name", out var untouched).Should().BeTrue();
+                untouched!.Value.Should().Be(703);
+            }
+
+            AssertSame(copy, mine);
+        });
+
+        AssertSame(source, expected);
     }
 
     private static void AssertSame(KVDictionary store, Dictionary<string, KVValue> flat)

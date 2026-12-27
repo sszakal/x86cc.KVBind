@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
+using x86cc.KVBind.Core.Model;
 
 namespace x86cc.KVBind.Core;
 
@@ -10,7 +11,15 @@ public class KVDefinition
 
     private Dictionary<string, object?>? annotations;
 
-    public required string SubSegmentPath { get; init; }
+    public required string SubSegmentPath
+    {
+        get;
+        init
+        {
+            field = value;
+            KVFieldNames.Declare(value);
+        }
+    }
 
     /// <summary>
     /// Human-friendly label for this field / group / collection / nested node, declared in the DSL via

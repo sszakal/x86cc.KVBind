@@ -10,37 +10,47 @@ namespace x86cc.KVBind.Core.Model;
 
 /// <summary>
 /// The path-keyed store: to its users a flat dictionary from canonical path (<c>Items/i1/Name</c>) to value,
-/// always ordinal. In memory it has two levels, the parent path (<c>Items/i1</c>) and the fields under it, so a
-/// parent's path is held once instead of being repeated in the key of each of its fields.
+/// always ordinal. In memory it is a tree with one node per object on those paths (<c>Items</c>, then <c>i1</c>),
+/// so an item's id is held once instead of being repeated in every path beneath it, and declared names are
+/// shared by all aggregates. Copies share the tree; a copy that writes first copies the nodes on the way.
 /// </summary>
 /// <remarks>
-/// Enumerating it creates the path strings; to search a subtree use <see cref="KeysUnder"/>,
-/// <see cref="ContainsUnder"/> or <see cref="RemoveUnder"/>, which only look at the parents.
+/// Enumerating it creates the path strings; to work on a subtree use <see cref="KeysUnder"/>,
+/// <see cref="ContainsUnder"/> or <see cref="RemoveUnder"/>, which go straight to it.
 /// </remarks>
 [JsonConverter(typeof(KVDictionaryJsonConverter))]
 public sealed class KVDictionary : IDictionary<string, KVValue>, IReadOnlyDictionary<string, KVValue>
 {
-    private readonly Dictionary<string, KVFieldMap> parents;
+    private Node root;
 
-    public KVDictionary() => this.parents = new Dictionary<string, KVFieldMap>(StringComparer.Ordinal);
+    // Marks the nodes only this dictionary uses, which it may change in place.
+    private object owner = new();
+
+    // How many entries are tombstones: with none, nothing can be hidden by a deleted ancestor.
+    private int tombstones;
+
+    // Changes whenever a path may lead to another node, so that a remembered node (Place) is looked up again.
+    private int version;
+
+    // Counts added and removed entries, so that enumerating a dictionary that is changed meanwhile fails instead
+    // of silently missing entries. Replacing a value is allowed, as in any dictionary.
+    private int modifications;
+
+    public KVDictionary() => this.root = new Node(this.owner);
 
     public KVDictionary(IEnumerable<KeyValuePair<string, KVValue>> source)
     {
         ArgumentNullException.ThrowIfNull(source);
         if (source is KVDictionary other)
         {
-            // Copies share the field maps until one of them writes.
-            foreach (var fields in other.parents.Values)
-            {
-                fields.Share();
-            }
-
-            this.parents = new Dictionary<string, KVFieldMap>(other.parents, StringComparer.Ordinal);
+            other.owner = new object(); // from now on neither side owns the shared nodes
+            this.root = other.root;
+            this.tombstones = other.tombstones;
             this.Count = other.Count;
             return;
         }
 
-        this.parents = new Dictionary<string, KVFieldMap>(StringComparer.Ordinal);
+        this.root = new Node(this.owner);
         foreach (var (path, value) in source)
         {
             this.Add(path, value);
@@ -51,7 +61,7 @@ public sealed class KVDictionary : IDictionary<string, KVValue>, IReadOnlyDictio
 
     public IEnumerable<string> Keys => this.Select(entry => entry.Key);
 
-    public IEnumerable<KVValue> Values => this.parents.Values.SelectMany(fields => fields.Enumerate()).Select(entry => entry.Value);
+    public IEnumerable<KVValue> Values => this.Select(entry => entry.Value);
 
     ICollection<string> IDictionary<string, KVValue>.Keys => [.. this.Keys];
 
@@ -77,14 +87,15 @@ public sealed class KVDictionary : IDictionary<string, KVValue>, IReadOnlyDictio
 
     public bool TryGetValue(ReadOnlySpan<char> key, [MaybeNullWhen(false)] out KVValue value)
     {
-        Split(key, out var parent, out var field);
-        if (this.parents.GetAlternateLookup<ReadOnlySpan<char>>().TryGetValue(parent, out var fields) && fields.TryGetValue(field, out value!))
+        var slash = key.LastIndexOf('/');
+        var node = slash switch
         {
-            return true;
-        }
-
-        value = null;
-        return false;
+            < 0 => this.root,
+            0 => null, // "/Name" is not "Name"
+            _ => this.FindNode(key[..slash]),
+        };
+        value = node?.Values.Find(key[(slash + 1)..]);
+        return value is not null;
     }
 
     public bool ContainsKey(string key) => this.TryGetValue(key, out _);
@@ -94,88 +105,50 @@ public sealed class KVDictionary : IDictionary<string, KVValue>, IReadOnlyDictio
         if (this.ContainsKey(key))
             throw new ArgumentException($"The path '{key}' already holds a value.", nameof(key));
 
-        this.Set(key, value);
+        this.Set(key.AsSpan(), value);
     }
 
     public bool Remove(string key)
     {
-        ArgumentNullException.ThrowIfNull(key);
-        Split(key, out var parent, out var field);
-        var lookup = this.parents.GetAlternateLookup<ReadOnlySpan<char>>();
-        if (!lookup.TryGetValue(parent, out var fields) || !fields.TryGetValue(field, out _))
+        if (!this.TryGetValue(key, out var value))
         {
             return false;
         }
 
-        if (fields.Count == 1)
-        {
-            lookup.Remove(parent);
-        }
-        else
-        {
-            if (fields.IsShared)
-            {
-                lookup[parent] = fields = fields.Copy();
-            }
-
-            fields.Remove(field);
-        }
-
-        this.Count--;
+        this.Forget(1, value == KVValue.Tombstone ? 1 : 0);
+        this.RemoveFrom(this.WritableRoot(), key, subtree: false);
         return true;
     }
 
     public void Clear()
     {
-        this.parents.Clear();
+        this.root = new Node(this.owner);
         this.Count = 0;
+        this.tombstones = 0;
+        this.version++;
+        this.modifications++;
     }
 
     /// <summary>The stored paths at or beneath a path; every path for an empty one.</summary>
     public IEnumerable<string> KeysUnder(string path)
     {
-        if (path.Length > 0 && this.ContainsKey(path))
+        ArgumentNullException.ThrowIfNull(path);
+        if (string.IsNullOrWhiteSpace(path))
         {
-            yield return path;
+            return this.Keys;
         }
 
-        foreach (var (parent, fields) in this.parents)
-        {
-            if (!KVPath.IsSameOrDescendant(parent, path))
-            {
-                continue;
-            }
-
-            foreach (var (field, _) in fields.Enumerate())
-            {
-                yield return KVPath.Combine(parent, field);
-            }
-        }
+        var beneath = this.FindNode(path) is { } node ? this.Enumerate(node, path).Select(entry => entry.Key) : [];
+        return this.ContainsKey(path) ? beneath.Prepend(path) : beneath;
     }
 
     /// <summary>Whether anything is stored at or beneath a path.</summary>
     public bool ContainsUnder(string path)
     {
         ArgumentNullException.ThrowIfNull(path);
-        if (string.IsNullOrWhiteSpace(path))
-        {
-            return this.Count > 0;
-        }
-
-        if (this.ContainsKey(path) || this.parents.ContainsKey(path))
-        {
-            return true;
-        }
-
-        foreach (var parent in this.parents.Keys)
-        {
-            if (KVPath.IsSameOrDescendant(parent, path))
-            {
-                return true;
-            }
-        }
-
-        return false;
+        return string.IsNullOrWhiteSpace(path)
+            ? this.Count > 0
+            : this.ContainsKey(path) || this.FindNode(path) is not null; // no node is ever left empty
     }
 
     /// <summary>Removes everything at and beneath a path, except <paramref name="keepKey"/>.</summary>
@@ -188,37 +161,28 @@ public sealed class KVDictionary : IDictionary<string, KVValue>, IReadOnlyDictio
             this.TryGetValue(keepKey, out kept);
         }
 
-        if (path.Length > 0)
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            this.Clear();
+        }
+        else
         {
             this.Remove(path);
-        }
-
-        // A dictionary allows removing the current entry while it is enumerated.
-        foreach (var (parent, fields) in this.parents)
-        {
-            if (KVPath.IsSameOrDescendant(parent, path))
+            if (this.FindNode(path) is { } node)
             {
-                this.Count -= fields.Count;
-                this.parents.Remove(parent);
+                var (entries, deleted) = Tally(node);
+                this.Forget(entries, deleted);
+                this.RemoveFrom(this.WritableRoot(), path, subtree: true);
             }
         }
 
         if (kept is not null)
         {
-            this.Set(keepKey!, kept);
+            this.Set(keepKey, kept);
         }
     }
 
-    public IEnumerator<KeyValuePair<string, KVValue>> GetEnumerator()
-    {
-        foreach (var (parent, fields) in this.parents)
-        {
-            foreach (var (field, value) in fields.Enumerate())
-            {
-                yield return new KeyValuePair<string, KVValue>(KVPath.Combine(parent, field), value);
-            }
-        }
-    }
+    public IEnumerator<KeyValuePair<string, KVValue>> GetEnumerator() => this.Enumerate(this.root, prefix: null).GetEnumerator();
 
     IEnumerator IEnumerable.GetEnumerator() => this.GetEnumerator();
 
@@ -241,36 +205,68 @@ public sealed class KVDictionary : IDictionary<string, KVValue>, IReadOnlyDictio
 
     internal void Set(ReadOnlySpan<char> key, KVValue value)
     {
+        ArgumentNullException.ThrowIfNull(value);
         if (key.StartsWith('/'))
             throw new ArgumentException($"The path '{key}' must not start with '/'.", nameof(key));
 
-        Split(key, out var parent, out var field);
-        var lookup = this.parents.GetAlternateLookup<ReadOnlySpan<char>>();
-        if (!lookup.TryGetValue(parent, out var fields))
+        var node = this.WritableRoot();
+        for (var slash = key.IndexOf('/'); slash >= 0; slash = key.IndexOf('/'))
         {
-            lookup[parent] = fields = new KVFieldMap();
-        }
-        else if (fields.IsShared)
-        {
-            lookup[parent] = fields = fields.Copy();
+            node = this.WritableChild(node, key[..slash]);
+            key = key[(slash + 1)..];
         }
 
-        if (fields.Set(field, value))
+        var replaced = node.Values.Set(key, value);
+        if (replaced is null)
         {
             this.Count++;
+            this.modifications++;
         }
+
+        if (replaced == KVValue.Tombstone) this.tombstones--;
+        if (value == KVValue.Tombstone) this.tombstones++;
     }
 
-    // Looks up a field by its two parts: the parent path (empty for a root field) and the name under it.
-    internal bool TryGetValue(string parent, ReadOnlySpan<char> field, [MaybeNullWhen(false)] out KVValue value)
+    // A field by its parent path (empty for a root field) and name. The place of the parent is remembered in
+    // place, so that reading another field of the same object goes straight to it.
+    internal bool TryGetValue(string parent, ReadOnlySpan<char> field, ref Place? place, [MaybeNullWhen(false)] out KVValue value)
     {
-        if (this.parents.TryGetValue(parent, out var fields) && fields.TryGetValue(field, out value!))
+        var known = place;
+        if (known is null || known.Dictionary != this || known.Version != this.version)
         {
-            return true;
+            place = known = new Place(this, this.version, this.FindNode(parent));
         }
 
-        value = null;
-        return false;
+        value = known.Node?.Values.Find(field);
+        return value is not null;
+    }
+
+    // Whether the path or one of its ancestors holds a tombstone.
+    internal bool IsDeleted(ReadOnlySpan<char> path)
+    {
+        if (this.tombstones == 0)
+        {
+            return false;
+        }
+
+        var node = this.root;
+        while (true)
+        {
+            var slash = path.IndexOf('/');
+            var segment = slash < 0 ? path : path[..slash];
+            if (node.Values.Find(segment) == KVValue.Tombstone)
+            {
+                return true;
+            }
+
+            if (slash < 0 || node.Children.Find(segment) is not { } child)
+            {
+                return false;
+            }
+
+            node = child;
+            path = path[(slash + 1)..];
+        }
     }
 
     // Writes the flat object, putting each path together in one buffer instead of a string per entry.
@@ -278,55 +274,181 @@ public sealed class KVDictionary : IDictionary<string, KVValue>, IReadOnlyDictio
     {
         var path = new char[256];
         writer.WriteStartObject();
-        foreach (var (parent, fields) in this.parents)
+        WriteNode(this.root, 0);
+        writer.WriteEndObject();
+
+        void WriteNode(Node node, int start)
         {
-            if (parent.Length + 1 > path.Length)
+            foreach (var entry in node.Values)
             {
-                path = new char[(parent.Length + 1) * 2];
+                var end = Append(entry.Name, start); // may replace the buffer, so before using it
+                writer.WritePropertyName(path.AsSpan(0, end));
+                values.Write(writer, entry.Item, options);
             }
 
-            parent.CopyTo(path);
-            var start = parent.Length;
-            if (start > 0)
+            foreach (var child in node.Children)
             {
-                path[start++] = '/';
-            }
-
-            foreach (var entry in fields.Small)
-            {
-                WriteEntry(ref path, start, entry.Name, entry.Value);
-            }
-
-            if (fields.Large is { } large)
-            {
-                foreach (var (name, value) in large)
-                {
-                    WriteEntry(ref path, start, name, value);
-                }
+                var end = Append(child.Name, start);
+                path[end] = '/';
+                WriteNode(child.Item, end + 1);
             }
         }
 
-        writer.WriteEndObject();
-
-        void WriteEntry(ref char[] buffer, int start, string name, KVValue value)
+        int Append(string name, int start)
         {
-            if (start + name.Length > buffer.Length)
+            var end = start + name.Length;
+            if (end + 1 > path.Length)
             {
-                Array.Resize(ref buffer, (start + name.Length) * 2);
+                Array.Resize(ref path, (end + 1) * 2);
             }
 
-            name.CopyTo(buffer.AsSpan(start));
-            writer.WritePropertyName(buffer.AsSpan(0, start + name.Length));
-            values.Write(writer, value, options);
+            name.CopyTo(path.AsSpan(start));
+            return end;
         }
     }
 
-    // "Items/i1/Name" is the field "Name" of the parent "Items/i1"; a root field has the empty parent.
-    // A leading slash stays in the field, so "/Name" is not mistaken for "Name".
-    private static void Split(ReadOnlySpan<char> path, out ReadOnlySpan<char> parent, out ReadOnlySpan<char> field)
+    private static (int Entries, int Tombstones) Tally(Node node)
     {
-        var slash = path.LastIndexOf('/');
-        parent = slash <= 0 ? default : path[..slash];
-        field = slash == 0 ? path : path[(slash + 1)..];
+        var entries = node.Values.Count;
+        var deleted = 0;
+        foreach (var entry in node.Values)
+        {
+            if (entry.Item == KVValue.Tombstone) deleted++;
+        }
+
+        foreach (var child in node.Children)
+        {
+            var (childEntries, childDeleted) = Tally(child.Item);
+            entries += childEntries;
+            deleted += childDeleted;
+        }
+
+        return (entries, deleted);
+    }
+
+    // Level by level, so that an object's own values come before what it contains. Applying a commit relies on
+    // it: the deletion of an item must come before what was written into it again.
+    private IEnumerable<KeyValuePair<string, KVValue>> Enumerate(Node start, string? prefix)
+    {
+        var expected = this.modifications;
+        var pending = new Queue<(Node Node, string? Prefix)>();
+        pending.Enqueue((start, prefix is null ? null : prefix + "/"));
+        while (pending.TryDequeue(out var next))
+        {
+            foreach (var entry in next.Node.Values)
+            {
+                yield return new KeyValuePair<string, KVValue>(next.Prefix + entry.Name, entry.Item);
+                if (this.modifications != expected)
+                    throw new InvalidOperationException("The dictionary was modified while it was enumerated.");
+            }
+
+            foreach (var child in next.Node.Children)
+            {
+                pending.Enqueue((child.Item, next.Prefix + child.Name + "/"));
+            }
+        }
+    }
+
+    private Node? FindNode(ReadOnlySpan<char> path)
+    {
+        var node = this.root;
+        while (path.Length > 0)
+        {
+            var slash = path.IndexOf('/');
+            if (node.Children.Find(slash < 0 ? path : path[..slash]) is not { } child)
+            {
+                return null;
+            }
+
+            node = child;
+            path = slash < 0 ? default : path[(slash + 1)..];
+        }
+
+        return node;
+    }
+
+    private Node WritableRoot()
+    {
+        if (this.root.Owner != this.owner)
+        {
+            this.root = this.root.CopyFor(this.owner);
+            this.version++;
+        }
+
+        return this.root;
+    }
+
+    private Node WritableChild(Node parent, ReadOnlySpan<char> name)
+    {
+        var child = parent.Children.Find(name);
+        if (child is null || child.Owner != this.owner)
+        {
+            child = child?.CopyFor(this.owner) ?? new Node(this.owner);
+            parent.Children.Set(name, child);
+            this.version++;
+        }
+
+        return child;
+    }
+
+    // Removes one existing entry, or the existing node, at a path beneath a writable node; nodes left empty go too.
+    private void RemoveFrom(Node node, ReadOnlySpan<char> path, bool subtree)
+    {
+        var slash = path.IndexOf('/');
+        if (slash >= 0)
+        {
+            var name = path[..slash];
+            var child = this.WritableChild(node, name);
+            this.RemoveFrom(child, path[(slash + 1)..], subtree);
+            if (child.Values.Count == 0 && child.Children.Count == 0)
+            {
+                node.Children.Remove(name);
+                this.version++;
+            }
+        }
+        else if (subtree)
+        {
+            node.Children.Remove(path);
+            this.version++;
+        }
+        else
+        {
+            node.Values.Remove(path);
+        }
+    }
+
+    private void Forget(int entries, int deleted)
+    {
+        this.modifications++;
+        this.Count -= entries;
+        this.tombstones -= deleted;
+    }
+
+    /// <summary>Where a parent path leads in one dictionary; immutable, so it can be replaced while it is read.</summary>
+    internal sealed class Place
+    {
+        internal Place(KVDictionary dictionary, int version, Node? node)
+        {
+            this.Dictionary = dictionary;
+            this.Version = version;
+            this.Node = node;
+        }
+
+        internal KVDictionary Dictionary { get; }
+
+        internal int Version { get; }
+
+        internal Node? Node { get; }
+    }
+
+    /// <summary>One object on the stored paths: its own values and the objects beneath it, by segment.</summary>
+    [SuppressMessage("StyleCop.CSharp.MaintainabilityRules", "SA1401:Fields should be private", Justification = "The maps are mutable structs: a property would hand out copies.")]
+    internal sealed class Node(object owner)
+    {
+        public readonly object Owner = owner;
+        public KVNameMap<KVValue> Values;
+        public KVNameMap<Node> Children;
+
+        public Node CopyFor(object newOwner) => new(newOwner) { Values = this.Values.Copy(), Children = this.Children.Copy() };
     }
 }

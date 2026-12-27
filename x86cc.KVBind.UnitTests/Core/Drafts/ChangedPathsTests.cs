@@ -35,6 +35,9 @@ public class ChangedPathsTests
         var root = CommittedTree();
         var overlay = root.Model.Overlay;
         var paths = overlay.Snapshot.Data.Keys.ToHashSet(StringComparer.Ordinal);
+
+        // Remembered across the edits, as a bound object does.
+        var places = new Dictionary<string, (KVDictionary.Place? Draft, KVDictionary.Place? Snapshot)>(StringComparer.Ordinal);
         for (var step = 0; step < 25; step++)
         {
             Edit(root, random);
@@ -44,7 +47,9 @@ public class ChangedPathsTests
             {
                 var slash = path.LastIndexOf('/');
                 var parent = slash < 0 ? string.Empty : path[..slash];
-                var found = overlay.TryGet(parent, path.AsSpan(slash + 1), out var byParts);
+                var (draft, committed) = places.GetValueOrDefault(parent);
+                var found = overlay.TryGet(parent, path.AsSpan(slash + 1), ref draft, ref committed, out var byParts);
+                places[parent] = (draft, committed);
 
                 found.Should().Be(overlay.TryGet(path, out var byPath), path);
                 byParts.Should().BeSameAs(byPath, path);
