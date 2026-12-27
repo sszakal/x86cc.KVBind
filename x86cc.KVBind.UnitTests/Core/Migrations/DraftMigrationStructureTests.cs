@@ -1,4 +1,5 @@
 using AwesomeAssertions;
+using Meziantou.Framework.InlineSnapshotTesting;
 using x86cc.KVBind.Core.Migrations;
 using x86cc.KVBind.Core.Model;
 using static x86cc.KVBind.UnitTests.Core.Migrations.DraftMigrationFixture;
@@ -31,10 +32,22 @@ public class DraftMigrationStructureTests
 
         var result = KVMigrator.RebaseDraft(draft, head, [RenameOccupant]);
 
-        Ids(draft).Should().Equal("k1");
-        Read(draft, "Kennels/k2/Code").Should().BeNull();
-        Read(draft, "Kennels/k2/Pet/Name").Should().BeNull();
-        result.ResolvedConflicts.Should().ContainSingle(c => c.Path == "Kennels/k2" && c.Kind == KVConflictKind.DeleteEdit);
+        InlineSnapshot.Validate(MigrationText.Draft(result, draft), """
+            Rebased: (none) → v2
+            Kennels/k2: DeleteEdit (conflict, Theirs)
+              base:   true
+              theirs: (none)
+              mine:   true
+            Data:
+              Contact/Phone: "555-0100"
+              Kennels/$items: ["k1"]
+              Kennels/k1/Code: "K1"
+              Kennels/k1/Pet/$type: "CAT"
+              Kennels/k1/Pet/Name: "Felix"
+              LegacyFlag: "obsolete"
+              Owner: "Acme"
+            Draft:
+            """);
     }
 
     [Fact]
@@ -46,10 +59,31 @@ public class DraftMigrationStructureTests
         CommitAs(committed, "alice", RemoveItem("k2", remaining: ["k1"]));
         var head = Migrated(committed, [RenameOccupant]);
 
-        KVMigrator.RebaseDraft(draft, head, [RenameOccupant], KVConflictResolution.Ours);
+        var result = KVMigrator.RebaseDraft(draft, head, [RenameOccupant], KVConflictResolution.Ours);
 
-        Ids(draft).Should().Equal("k1", "k2");
-        Read(draft, "Kennels/k2/Code").Should().Be("Bob's code");
+        InlineSnapshot.Validate(MigrationText.Draft(result, draft), """
+            Rebased: (none) → v2
+            Kennels/k2: DeleteEdit (conflict, Ours)
+              base:   true
+              theirs: (none)
+              mine:   true
+            Data:
+              Contact/Phone: "555-0100"
+              Kennels/$items: ["k1","k2"]
+              Kennels/k1/Code: "K1"
+              Kennels/k1/Pet/$type: "CAT"
+              Kennels/k1/Pet/Name: "Felix"
+              Kennels/k2/Code: "Bob's code"
+              Kennels/k2/Pet/$type: "DOG"
+              Kennels/k2/Pet/Name: "Rex"
+              LegacyFlag: "obsolete"
+              Owner: "Acme"
+            Draft:
+              Kennels/$items: ["k1","k2"]
+              Kennels/k2/Code: "Bob's code"
+              Kennels/k2/Pet/$type: "DOG"
+              Kennels/k2/Pet/Name: "Rex"
+            """);
     }
 
     [Fact]
@@ -63,10 +97,26 @@ public class DraftMigrationStructureTests
 
         var result = KVMigrator.RebaseDraft(draft, head, [RenameOccupant]);
 
-        Ids(draft).Should().Equal("k1", "k2");
-        Read(draft, "Kennels/k2/Code").Should().Be("Alice's code");
-        Read(draft, "Kennels/k2/Pet/Name").Should().Be("Rex", "the restored item is in the new layout");
-        result.ResolvedConflicts.Should().ContainSingle(c => c.Path == "Kennels/k2" && c.Kind == KVConflictKind.DeleteEdit);
+        // The restored item is in the new layout.
+        InlineSnapshot.Validate(MigrationText.Draft(result, draft), """
+            Rebased: (none) → v2
+            Kennels/k2: DeleteEdit (conflict, Theirs)
+              base:   true
+              theirs: true
+              mine:   (none)
+            Data:
+              Contact/Phone: "555-0100"
+              Kennels/$items: ["k1","k2"]
+              Kennels/k1/Code: "K1"
+              Kennels/k1/Pet/$type: "CAT"
+              Kennels/k1/Pet/Name: "Felix"
+              Kennels/k2/Code: "Alice's code"
+              Kennels/k2/Pet/$type: "DOG"
+              Kennels/k2/Pet/Name: "Rex"
+              LegacyFlag: "obsolete"
+              Owner: "Acme"
+            Draft:
+            """);
     }
 
     [Fact]
@@ -81,11 +131,31 @@ public class DraftMigrationStructureTests
 
         var result = KVMigrator.RebaseDraft(draft, head, [backfillSize]);
 
-        Ids(draft).Should().BeEquivalentTo(["k1", "k2", "k3", "k4"]);
-        Read(draft, "Kennels/k3/Size").Should().Be("M");
-        Read(draft, "Kennels/k4/Size").Should().Be("M");
-        Read(draft, "Kennels/k4/Code").Should().Be("K4");
-        result.ResolvedConflicts.Should().BeEmpty("adding different items is no conflict");
+        // Adding different items is no conflict.
+        InlineSnapshot.Validate(MigrationText.Draft(result, draft), """
+            Rebased: (none) → v2
+            Data:
+              Contact/Phone: "555-0100"
+              Kennels/$items: ["k1","k2","k3","k4"]
+              Kennels/k1/Code: "K1"
+              Kennels/k1/Occupant/$type: "CAT"
+              Kennels/k1/Occupant/Name: "Felix"
+              Kennels/k1/Size: "M"
+              Kennels/k2/Code: "K2"
+              Kennels/k2/Occupant/$type: "DOG"
+              Kennels/k2/Occupant/Name: "Rex"
+              Kennels/k2/Size: "M"
+              Kennels/k3/Code: "K3"
+              Kennels/k3/Size: "M"
+              Kennels/k4/Code: "K4"
+              Kennels/k4/Size: "M"
+              LegacyFlag: "obsolete"
+              Owner: "Acme"
+            Draft:
+              Kennels/$items: ["k1","k2","k3","k4"]
+              Kennels/k4/Code: "K4"
+              Kennels/k4/Size: "M"
+            """);
     }
 
     [Fact]
@@ -98,11 +168,24 @@ public class DraftMigrationStructureTests
         CommitAs(committed, "alice", a => a.Set("Kennels/k1/Code", "Alice's code"));
         var head = Migrated(committed, [renameKennels]);
 
-        KVMigrator.RebaseDraft(draft, head, [renameKennels]);
+        var result = KVMigrator.RebaseDraft(draft, head, [renameKennels]);
 
-        Ids(draft, "Cages").Should().Equal("k2", "k1");
-        Read(draft, "Cages/k1/Code").Should().Be("Alice's code");
-        draft.Changes.Keys.Should().Equal("Cages/$items");
+        InlineSnapshot.Validate(MigrationText.Draft(result, draft), """
+            Rebased: (none) → v2
+            Data:
+              Cages/$items: ["k2","k1"]
+              Cages/k1/Code: "Alice's code"
+              Cages/k1/Occupant/$type: "CAT"
+              Cages/k1/Occupant/Name: "Felix"
+              Cages/k2/Code: "K2"
+              Cages/k2/Occupant/$type: "DOG"
+              Cages/k2/Occupant/Name: "Rex"
+              Contact/Phone: "555-0100"
+              LegacyFlag: "obsolete"
+              Owner: "Acme"
+            Draft:
+              Cages/$items: ["k2","k1"]
+            """);
     }
 
     // The rebase's membership rule (KVMerge): when both sides changed a collection's membership, the merged
@@ -120,13 +203,27 @@ public class DraftMigrationStructureTests
 
         var result = KVMigrator.RebaseDraft(draft, head, [renameKennels]);
 
-        Ids(draft, "Cages").Should().Equal("k1", "k2", "k3");
-        Read(draft, "Cages/k3/Code").Should().Be("K3");
-        draft.Changes.Keys.Should().NotContain(key => key.StartsWith("Kennels"));
-        var order = result.ResolvedConflicts.Should().ContainSingle().Subject;
-        order.Kind.Should().Be(KVConflictKind.Order);
-        order.Path.Should().Be("Cages", "in the new layout");
-        KVMerge.ExtractItemIds(order.OursValue).Should().Equal("k2", "k1");
+        // The lost order is reported at the path of the new layout.
+        InlineSnapshot.Validate(MigrationText.Draft(result, draft), """
+            Rebased: (none) → v2
+            Cages: Order (fixed, Theirs)
+              base:   ["k1","k2"]
+              theirs: ["k1","k2","k3"]
+              mine:   ["k2","k1"]
+            Data:
+              Cages/$items: ["k1","k2","k3"]
+              Cages/k1/Code: "K1"
+              Cages/k1/Occupant/$type: "CAT"
+              Cages/k1/Occupant/Name: "Felix"
+              Cages/k2/Code: "K2"
+              Cages/k2/Occupant/$type: "DOG"
+              Cages/k2/Occupant/Name: "Rex"
+              Cages/k3/Code: "K3"
+              Contact/Phone: "555-0100"
+              LegacyFlag: "obsolete"
+              Owner: "Acme"
+            Draft:
+            """);
     }
 
     [Fact]
@@ -140,8 +237,27 @@ public class DraftMigrationStructureTests
 
         var result = KVMigrator.RebaseDraft(draft, head, [RenameOccupant], KVConflictResolution.Ours);
 
-        Ids(draft).Should().Equal(["k1", "k2", "k3"], "the order is never the draft's to choose here");
-        result.ResolvedConflicts.Should().ContainSingle(c => c.Kind == KVConflictKind.Order && c.Resolution == KVConflictResolution.Theirs);
+        // The order is never the draft's to choose here.
+        InlineSnapshot.Validate(MigrationText.Draft(result, draft), """
+            Rebased: (none) → v2
+            Kennels: Order (fixed, Theirs)
+              base:   ["k1","k2"]
+              theirs: ["k1","k2","k3"]
+              mine:   ["k2","k1"]
+            Data:
+              Contact/Phone: "555-0100"
+              Kennels/$items: ["k1","k2","k3"]
+              Kennels/k1/Code: "K1"
+              Kennels/k1/Pet/$type: "CAT"
+              Kennels/k1/Pet/Name: "Felix"
+              Kennels/k2/Code: "K2"
+              Kennels/k2/Pet/$type: "DOG"
+              Kennels/k2/Pet/Name: "Rex"
+              Kennels/k3/Code: "K3"
+              LegacyFlag: "obsolete"
+              Owner: "Acme"
+            Draft:
+            """);
     }
 
     [Fact]
@@ -153,11 +269,26 @@ public class DraftMigrationStructureTests
         AddItem("k4", ["k1", "k2", "k4"])(draft);
         var head = Migrated(committed, [renameKennels]);
 
-        KVMigrator.RebaseDraft(draft, head, [renameKennels]);
+        var result = KVMigrator.RebaseDraft(draft, head, [renameKennels]);
 
-        Ids(draft, "Cages").Should().Equal("k1", "k2", "k4");
-        Read(draft, "Cages/k4/Code").Should().Be("K4");
-        draft.Changes.Keys.Should().BeEquivalentTo("Cages/$items", "Cages/k4/Code");
+        InlineSnapshot.Validate(MigrationText.Draft(result, draft), """
+            Rebased: (none) → v2
+            Data:
+              Cages/$items: ["k1","k2","k4"]
+              Cages/k1/Code: "K1"
+              Cages/k1/Occupant/$type: "CAT"
+              Cages/k1/Occupant/Name: "Felix"
+              Cages/k2/Code: "K2"
+              Cages/k2/Occupant/$type: "DOG"
+              Cages/k2/Occupant/Name: "Rex"
+              Cages/k4/Code: "K4"
+              Contact/Phone: "555-0100"
+              LegacyFlag: "obsolete"
+              Owner: "Acme"
+            Draft:
+              Cages/$items: ["k1","k2","k4"]
+              Cages/k4/Code: "K4"
+            """);
     }
 
     // ── Nested nodes ────────────────────────────────────────────────────────────
@@ -170,12 +301,22 @@ public class DraftMigrationStructureTests
         draft.Remove("Kennels/k2/Occupant"); // DROP
         var head = Migrated(committed, [RenameOccupant]);
 
-        KVMigrator.RebaseDraft(draft, head, [RenameOccupant]);
+        var result = KVMigrator.RebaseDraft(draft, head, [RenameOccupant]);
 
-        draft.Changes.Keys.Should().Equal("Kennels/k2/Pet");
-        draft.HasRemovedPath("Kennels/k2/Pet").Should().BeTrue();
-        Read(draft, "Kennels/k2/Pet/Name").Should().BeNull();
-        Read(draft, "Kennels/k1/Pet/Name").Should().Be("Felix");
+        InlineSnapshot.Validate(MigrationText.Draft(result, draft), """
+            Rebased: (none) → v2
+            Data:
+              Contact/Phone: "555-0100"
+              Kennels/$items: ["k1","k2"]
+              Kennels/k1/Code: "K1"
+              Kennels/k1/Pet/$type: "CAT"
+              Kennels/k1/Pet/Name: "Felix"
+              Kennels/k2/Code: "K2"
+              LegacyFlag: "obsolete"
+              Owner: "Acme"
+            Draft:
+              Kennels/k2/Pet: (deleted)
+            """);
     }
 
     [Fact]
@@ -191,14 +332,28 @@ public class DraftMigrationStructureTests
 
         var result = KVMigrator.RebaseDraft(draft, head, [CatsBecomeDogs]);
 
-        Read(draft, "Kennels/k2/Occupant/$type").Should().Be(Dog);
-        Read(draft, "Kennels/k2/Occupant/Name").Should().Be("Kit");
-        Read(draft, "Kennels/k2/Occupant/Breed").Should().Be("unknown");
-        Read(draft, "Kennels/k2/Occupant/Whiskers").Should().BeNull();
-        var removal = result.RemovedByMigration.Should().ContainSingle().Subject;
-        removal.Path.Should().Be("Kennels/k2/Occupant/Whiskers");
-        removal.Value.Value.Should().Be(9);
-        Read(draft, "Kennels/k1/Occupant/$type").Should().Be(Dog, "the committed cat was converted by the head's migration");
+        // The committed cat, k1, was converted by the head's migration.
+        InlineSnapshot.Validate(MigrationText.Draft(result, draft), """
+            Rebased: (none) → v2
+            Removed by v2: Kennels/k2/Occupant/Whiskers: 9
+            Data:
+              Contact/Phone: "555-0100"
+              Kennels/$items: ["k1","k2"]
+              Kennels/k1/Code: "K1"
+              Kennels/k1/Occupant/$type: "DOG"
+              Kennels/k1/Occupant/Breed: "unknown"
+              Kennels/k1/Occupant/Name: "Felix"
+              Kennels/k2/Code: "K2"
+              Kennels/k2/Occupant/$type: "DOG"
+              Kennels/k2/Occupant/Breed: "unknown"
+              Kennels/k2/Occupant/Name: "Kit"
+              LegacyFlag: "obsolete"
+              Owner: "Acme"
+            Draft:
+              Kennels/k2/Occupant/$type: "DOG"
+              Kennels/k2/Occupant/Breed: "unknown"
+              Kennels/k2/Occupant/Name: "Kit"
+            """);
     }
 
     [Fact]
@@ -211,11 +366,28 @@ public class DraftMigrationStructureTests
 
         var result = KVMigrator.RebaseDraft(draft, head, [CatsBecomeDogs]);
 
-        Read(draft, "Kennels/k2/Occupant/$type").Should().Be(Dog);
-        Read(draft, "Kennels/k2/Occupant/Name").Should().Be("Kit");
-        Read(draft, "Kennels/k2/Occupant/Breed").Should().Be("unknown", "not the dog's former breed");
-        Read(draft, "Kennels/k2/Occupant/Whiskers").Should().BeNull();
-        result.RemovedByMigration.Should().ContainSingle(r => r.Path == "Kennels/k2/Occupant/Whiskers");
+        // The breed is not the dog's former one.
+        InlineSnapshot.Validate(MigrationText.Draft(result, draft), """
+            Rebased: (none) → v2
+            Removed by v2: Kennels/k2/Occupant/$type: "CAT"
+            Removed by v2: Kennels/k2/Occupant/Whiskers: 3
+            Data:
+              Contact/Phone: "555-0100"
+              Kennels/$items: ["k1","k2"]
+              Kennels/k1/Code: "K1"
+              Kennels/k1/Occupant/$type: "DOG"
+              Kennels/k1/Occupant/Breed: "unknown"
+              Kennels/k1/Occupant/Name: "Felix"
+              Kennels/k2/Code: "K2"
+              Kennels/k2/Occupant/$type: "DOG"
+              Kennels/k2/Occupant/Breed: "unknown"
+              Kennels/k2/Occupant/Name: "Kit"
+              LegacyFlag: "obsolete"
+              Owner: "Acme"
+            Draft:
+              Kennels/k2/Occupant/Breed: "unknown"
+              Kennels/k2/Occupant/Name: "Kit"
+            """);
     }
 
     [Fact]
@@ -230,11 +402,27 @@ public class DraftMigrationStructureTests
 
         var result = KVMigrator.RebaseDraft(draft, head, [renameContact]);
 
-        result.ResolvedConflicts.Should().ContainSingle(c => c.Path == "Kennels/k1/Occupant" && c.Kind == KVConflictKind.Structural);
-        Read(draft, "Kennels/k1/Occupant/$type").Should().Be(Dog);
-        Read(draft, "Kennels/k1/Occupant/Breed").Should().Be("pug");
-        Read(draft, "Kennels/k1/Occupant/Wings").Should().BeNull("none of the draft's bird is left");
-        Read(draft, "ContactInfo/Phone").Should().Be("555-0100");
+        // None of the draft's bird is left.
+        InlineSnapshot.Validate(MigrationText.Draft(result, draft), """
+            Rebased: (none) → v2
+            Kennels/k1/Occupant: Structural (conflict, Theirs)
+              base:   "CAT"
+              theirs: "DOG"
+              mine:   "BIRD"
+            Data:
+              ContactInfo/Phone: "555-0100"
+              Kennels/$items: ["k1","k2"]
+              Kennels/k1/Code: "K1"
+              Kennels/k1/Occupant/$type: "DOG"
+              Kennels/k1/Occupant/Breed: "pug"
+              Kennels/k1/Occupant/Name: "Max"
+              Kennels/k2/Code: "K2"
+              Kennels/k2/Occupant/$type: "DOG"
+              Kennels/k2/Occupant/Name: "Rex"
+              LegacyFlag: "obsolete"
+              Owner: "Acme"
+            Draft:
+            """);
     }
 
     [Fact]
@@ -247,11 +435,33 @@ public class DraftMigrationStructureTests
         CommitAs(committed, "alice", a => Retype(a, "Kennels/k1/Occupant", Dog, ("Name", "Max"), ("Breed", "pug")));
         var head = Migrated(committed, [renameContact]);
 
-        KVMigrator.RebaseDraft(draft, head, [renameContact], KVConflictResolution.Ours);
+        var result = KVMigrator.RebaseDraft(draft, head, [renameContact], KVConflictResolution.Ours);
 
-        Read(draft, "Kennels/k1/Occupant/$type").Should().Be("BIRD");
-        Read(draft, "Kennels/k1/Occupant/Wings").Should().Be(2);
-        Read(draft, "Kennels/k1/Occupant/Breed").Should().BeNull("none of the committed dog is left");
+        // None of the committed dog is left.
+        InlineSnapshot.Validate(MigrationText.Draft(result, draft), """
+            Rebased: (none) → v2
+            Kennels/k1/Occupant: Structural (conflict, Ours)
+              base:   "CAT"
+              theirs: "DOG"
+              mine:   "BIRD"
+            Data:
+              ContactInfo/Phone: "555-0100"
+              Kennels/$items: ["k1","k2"]
+              Kennels/k1/Code: "K1"
+              Kennels/k1/Occupant/$type: "BIRD"
+              Kennels/k1/Occupant/Name: "Tweety"
+              Kennels/k1/Occupant/Wings: 2
+              Kennels/k2/Code: "K2"
+              Kennels/k2/Occupant/$type: "DOG"
+              Kennels/k2/Occupant/Name: "Rex"
+              LegacyFlag: "obsolete"
+              Owner: "Acme"
+            Draft:
+              Kennels/k1/Occupant/$type: "BIRD"
+              Kennels/k1/Occupant/Breed: (deleted)
+              Kennels/k1/Occupant/Name: "Tweety"
+              Kennels/k1/Occupant/Wings: 2
+            """);
     }
 
     [Fact]
@@ -262,12 +472,24 @@ public class DraftMigrationStructureTests
         draft.ResetSubtree("Kennels/k1/Occupant", keepKey: "Kennels/k1/Occupant/$type"); // RESET
         var head = Migrated(committed, [RenameOccupant]);
 
-        KVMigrator.RebaseDraft(draft, head, [RenameOccupant]);
+        var result = KVMigrator.RebaseDraft(draft, head, [RenameOccupant]);
 
-        Read(draft, "Kennels/k1/Pet/$type").Should().Be(Cat, "a reset keeps the type");
-        Read(draft, "Kennels/k1/Pet/Name").Should().BeNull();
-        draft.Changes.Keys.Should().Equal("Kennels/k1/Pet/Name");
-        Read(draft, "Kennels/k2/Pet/Name").Should().Be("Rex");
+        // A reset keeps the type.
+        InlineSnapshot.Validate(MigrationText.Draft(result, draft), """
+            Rebased: (none) → v2
+            Data:
+              Contact/Phone: "555-0100"
+              Kennels/$items: ["k1","k2"]
+              Kennels/k1/Code: "K1"
+              Kennels/k1/Pet/$type: "CAT"
+              Kennels/k2/Code: "K2"
+              Kennels/k2/Pet/$type: "DOG"
+              Kennels/k2/Pet/Name: "Rex"
+              LegacyFlag: "obsolete"
+              Owner: "Acme"
+            Draft:
+              Kennels/k1/Pet/Name: (deleted)
+            """);
     }
 
     // ── Following the draft's edits ─────────────────────────────────────────────
@@ -287,11 +509,21 @@ public class DraftMigrationStructureTests
 
         var result = KVMigrator.RebaseDraft(draft, head, migrations);
 
-        var removal = result.RemovedByMigration.Should().ContainSingle().Subject;
-        removal.Path.Should().Be("Legacy/Flag");
-        removal.Value.Value.Should().Be("mine");
-        removal.MigrationId.Should().Be("v3");
-        draft.Changes.Should().BeEmpty();
+        InlineSnapshot.Validate(MigrationText.Draft(result, draft), """
+            Rebased: (none) → v3
+            Removed by v3: Legacy/Flag: "mine"
+            Data:
+              Contact/Phone: "555-0100"
+              Kennels/$items: ["k1","k2"]
+              Kennels/k1/Code: "K1"
+              Kennels/k1/Occupant/$type: "CAT"
+              Kennels/k1/Occupant/Name: "Felix"
+              Kennels/k2/Code: "K2"
+              Kennels/k2/Occupant/$type: "DOG"
+              Kennels/k2/Occupant/Name: "Rex"
+              Owner: "Acme"
+            Draft:
+            """);
     }
 
     [Fact]
@@ -308,9 +540,22 @@ public class DraftMigrationStructureTests
 
         var result = KVMigrator.RebaseDraft(draft, head, [prefixNames]);
 
-        Read(draft, "Kennels/k1/Occupant/Name").Should().Be("Pet:Tom");
-        Read(draft, "Kennels/k2/Occupant/Name").Should().Be("Pet:Rex");
-        result.RemovedByMigration.Should().BeEmpty();
+        InlineSnapshot.Validate(MigrationText.Draft(result, draft), """
+            Rebased: (none) → v2
+            Data:
+              Contact/Phone: "555-0100"
+              Kennels/$items: ["k1","k2"]
+              Kennels/k1/Code: "K1"
+              Kennels/k1/Occupant/$type: "CAT"
+              Kennels/k1/Occupant/Name: "Pet:Tom"
+              Kennels/k2/Code: "K2"
+              Kennels/k2/Occupant/$type: "DOG"
+              Kennels/k2/Occupant/Name: "Pet:Rex"
+              LegacyFlag: "obsolete"
+              Owner: "Acme"
+            Draft:
+              Kennels/k1/Occupant/Name: "Pet:Tom"
+            """);
     }
 
     [Fact]
@@ -324,11 +569,22 @@ public class DraftMigrationStructureTests
 
         var result = KVMigrator.RebaseDraft(draft, head, [resetOwner]);
 
-        Read(draft, "Owner").Should().Be("Shelter Inc");
-        draft.Changes.Should().BeEmpty();
-        var removal = result.RemovedByMigration.Should().ContainSingle().Subject;
-        removal.Path.Should().Be("Owner");
-        removal.Value.Value.Should().Be("Bob's");
+        InlineSnapshot.Validate(MigrationText.Draft(result, draft), """
+            Rebased: (none) → v2
+            Removed by v2: Owner: "Bob's"
+            Data:
+              Contact/Phone: "555-0100"
+              Kennels/$items: ["k1","k2"]
+              Kennels/k1/Code: "K1"
+              Kennels/k1/Occupant/$type: "CAT"
+              Kennels/k1/Occupant/Name: "Felix"
+              Kennels/k2/Code: "K2"
+              Kennels/k2/Occupant/$type: "DOG"
+              Kennels/k2/Occupant/Name: "Rex"
+              LegacyFlag: "obsolete"
+              Owner: "Shelter Inc"
+            Draft:
+            """);
     }
 
     [Fact]
@@ -343,9 +599,22 @@ public class DraftMigrationStructureTests
 
         var result = KVMigrator.RebaseDraft(draft, head, [removeFlag]);
 
-        result.RemovedByMigration.Should().ContainSingle(r => r.Path == "LegacyFlag");
-        result.ResolvedConflicts.Should().BeEmpty("the field is gone on both sides");
-        draft.Changes.Should().BeEmpty();
+        // No conflict is reported: the field is gone on both sides.
+        InlineSnapshot.Validate(MigrationText.Draft(result, draft), """
+            Rebased: (none) → v2
+            Removed by v2: LegacyFlag: "Bob's"
+            Data:
+              Contact/Phone: "555-0100"
+              Kennels/$items: ["k1","k2"]
+              Kennels/k1/Code: "K1"
+              Kennels/k1/Occupant/$type: "CAT"
+              Kennels/k1/Occupant/Name: "Felix"
+              Kennels/k2/Code: "K2"
+              Kennels/k2/Occupant/$type: "DOG"
+              Kennels/k2/Occupant/Name: "Rex"
+              Owner: "Acme"
+            Draft:
+            """);
     }
 
     // Value factories run on the head, the base and the draft's view. One that is not deterministic gives
@@ -420,7 +689,4 @@ public class DraftMigrationStructureTests
         foreach (var key in snapshot.Data.Keys.Where(key => KVPath.IsSameOrDescendant(key, path)).ToList())
             snapshot.Data.Remove(key);
     }
-
-    private static List<string> Ids(KVOverlay draft, string collection = "Kennels")
-        => draft.TryGet(collection + "/$items", out var items) ? KVMerge.ExtractItemIds(items) : [];
 }

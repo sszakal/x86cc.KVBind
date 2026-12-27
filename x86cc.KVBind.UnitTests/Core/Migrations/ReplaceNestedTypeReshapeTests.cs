@@ -1,4 +1,5 @@
 using AwesomeAssertions;
+using Meziantou.Framework.InlineSnapshotTesting;
 using x86cc.KVBind.Core.Migrations;
 using x86cc.KVBind.Core.Model;
 
@@ -16,11 +17,15 @@ public class ReplaceNestedTypeReshapeTests
     {
         var s = Shelter();
 
+        var before = s.Clone();
         Reshape(s, r => r.Rename("Whiskers", "Fur"));
 
-        V(s, "Kennels/k1/Occupant/$type").Should().Be(Dog);
-        V(s, "Kennels/k1/Occupant/Fur").Should().Be(12);
-        s.Data.Should().NotContainKey("Kennels/k1/Occupant/Whiskers");
+        InlineSnapshot.Validate(MigrationText.Changes(before, s), """
+            (none) → v2
+            ~ Kennels/k1/Occupant/$type: "CAT" → "DOG"
+            + Kennels/k1/Occupant/Fur: 12
+            - Kennels/k1/Occupant/Whiskers: 12
+            """);
     }
 
     [Fact]
@@ -28,11 +33,13 @@ public class ReplaceNestedTypeReshapeTests
     {
         var s = Shelter();
 
+        var before = s.Clone();
         Reshape(s, r => r.Rename("Missing", "Fur"));
 
-        V(s, "Kennels/k1/Occupant/$type").Should().Be(Dog);
-        s.Data.Should().NotContainKey("Kennels/k1/Occupant/Fur");
-        s.Data.Should().NotContainKey("Kennels/k1/Occupant/Missing");
+        InlineSnapshot.Validate(MigrationText.Changes(before, s), """
+            (none) → v2
+            ~ Kennels/k1/Occupant/$type: "CAT" → "DOG"
+            """);
     }
 
     [Fact]
@@ -40,11 +47,17 @@ public class ReplaceNestedTypeReshapeTests
     {
         var s = Shelter();
 
+        var before = s.Clone();
         Reshape(s, r => r.Rename("Tags", "Labels"));
 
-        V(s, "Kennels/k1/Occupant/Labels/First").Should().Be("indoor");
-        V(s, "Kennels/k1/Occupant/Labels/Second").Should().Be("shy");
-        s.Data.Keys.Should().NotContain(key => key.StartsWith("Kennels/k1/Occupant/Tags", StringComparison.Ordinal));
+        InlineSnapshot.Validate(MigrationText.Changes(before, s), """
+            (none) → v2
+            ~ Kennels/k1/Occupant/$type: "CAT" → "DOG"
+            + Kennels/k1/Occupant/Labels/First: "indoor"
+            + Kennels/k1/Occupant/Labels/Second: "shy"
+            - Kennels/k1/Occupant/Tags/First: "indoor"
+            - Kennels/k1/Occupant/Tags/Second: "shy"
+            """);
     }
 
     [Fact]
@@ -53,10 +66,17 @@ public class ReplaceNestedTypeReshapeTests
         var s = Shelter();
         s.Data["Kennels/k1/Occupant/TagsCount"] = KVValue.FromObject(2);
 
+        var before = s.Clone();
         Reshape(s, r => r.Rename("Tags", "Labels"));
 
-        V(s, "Kennels/k1/Occupant/TagsCount").Should().Be(2);
-        s.Data.Should().NotContainKey("Kennels/k1/Occupant/LabelsCount");
+        InlineSnapshot.Validate(MigrationText.Changes(before, s), """
+            (none) → v2
+            ~ Kennels/k1/Occupant/$type: "CAT" → "DOG"
+            + Kennels/k1/Occupant/Labels/First: "indoor"
+            + Kennels/k1/Occupant/Labels/Second: "shy"
+            - Kennels/k1/Occupant/Tags/First: "indoor"
+            - Kennels/k1/Occupant/Tags/Second: "shy"
+            """);
     }
 
     [Fact]
@@ -76,12 +96,17 @@ public class ReplaceNestedTypeReshapeTests
     {
         var s = Shelter();
 
+        var before = s.Clone();
         Reshape(s, r => r
             .Drop("Name")
             .Rename("Whiskers", "Name"));
 
-        V(s, "Kennels/k1/Occupant/Name").Should().Be(12);
-        s.Data.Should().NotContainKey("Kennels/k1/Occupant/Whiskers");
+        InlineSnapshot.Validate(MigrationText.Changes(before, s), """
+            (none) → v2
+            ~ Kennels/k1/Occupant/$type: "CAT" → "DOG"
+            ~ Kennels/k1/Occupant/Name: "Felix" → 12
+            - Kennels/k1/Occupant/Whiskers: 12
+            """);
     }
 
     [Fact]
@@ -89,9 +114,13 @@ public class ReplaceNestedTypeReshapeTests
     {
         var s = Shelter();
 
+        var before = s.Clone();
         Reshape(s, r => r.Rename("Name", "Name"));
 
-        V(s, "Kennels/k1/Occupant/Name").Should().Be("Felix");
+        InlineSnapshot.Validate(MigrationText.Changes(before, s), """
+            (none) → v2
+            ~ Kennels/k1/Occupant/$type: "CAT" → "DOG"
+            """);
     }
 
     [Fact]
@@ -99,21 +128,29 @@ public class ReplaceNestedTypeReshapeTests
     {
         var s = Shelter();
 
+        var before = s.Clone();
         Reshape(s, r => r.Drop("Tags"));
 
-        s.Data.Keys.Should().NotContain(key => key.StartsWith("Kennels/k1/Occupant/Tags", StringComparison.Ordinal));
-        V(s, "Kennels/k1/Occupant/Name").Should().Be("Felix");
+        InlineSnapshot.Validate(MigrationText.Changes(before, s), """
+            (none) → v2
+            ~ Kennels/k1/Occupant/$type: "CAT" → "DOG"
+            - Kennels/k1/Occupant/Tags/First: "indoor"
+            - Kennels/k1/Occupant/Tags/Second: "shy"
+            """);
     }
 
     [Fact]
     public void Drop_of_an_absent_path_writes_nothing()
     {
         var s = Shelter();
-        var keysBefore = s.Data.Keys.ToArray();
 
+        var before = s.Clone();
         Reshape(s, r => r.Drop("Missing"));
 
-        s.Data.Keys.Should().BeEquivalentTo(keysBefore);
+        InlineSnapshot.Validate(MigrationText.Changes(before, s), """
+            (none) → v2
+            ~ Kennels/k1/Occupant/$type: "CAT" → "DOG"
+            """);
     }
 
     [Fact]
@@ -121,12 +158,16 @@ public class ReplaceNestedTypeReshapeTests
     {
         var s = Shelter();
 
+        var before = s.Clone();
         Reshape(s, r => r
             .Set("Name", _ => "Renamed", overwrite: false)
             .Set("Breed", _ => "unknown", overwrite: false));
 
-        V(s, "Kennels/k1/Occupant/Name").Should().Be("Felix");
-        V(s, "Kennels/k1/Occupant/Breed").Should().Be("unknown");
+        InlineSnapshot.Validate(MigrationText.Changes(before, s), """
+            (none) → v2
+            ~ Kennels/k1/Occupant/$type: "CAT" → "DOG"
+            + Kennels/k1/Occupant/Breed: "unknown"
+            """);
     }
 
     [Fact]
@@ -134,12 +175,17 @@ public class ReplaceNestedTypeReshapeTests
     {
         var s = Shelter();
 
+        var before = s.Clone();
         Reshape(s, r => r
             .Set("Name", _ => "Rex")
             .Set("Whiskers", _ => null));
 
-        V(s, "Kennels/k1/Occupant/Name").Should().Be("Rex");
-        s.Data.Should().NotContainKey("Kennels/k1/Occupant/Whiskers");
+        InlineSnapshot.Validate(MigrationText.Changes(before, s), """
+            (none) → v2
+            ~ Kennels/k1/Occupant/$type: "CAT" → "DOG"
+            ~ Kennels/k1/Occupant/Name: "Felix" → "Rex"
+            - Kennels/k1/Occupant/Whiskers: 12
+            """);
     }
 
     [Fact]
@@ -147,10 +193,13 @@ public class ReplaceNestedTypeReshapeTests
     {
         var s = Shelter();
 
+        var before = s.Clone();
         Reshape(s, r => r.Set("Name", _ => "Felix"));
 
-        V(s, "Kennels/k1/Occupant/Name").Should().Be("Felix");
-        V(s, "Kennels/k1/Occupant/$type").Should().Be(Dog);
+        InlineSnapshot.Validate(MigrationText.Changes(before, s), """
+            (none) → v2
+            ~ Kennels/k1/Occupant/$type: "CAT" → "DOG"
+            """);
     }
 
     [Fact]
@@ -158,12 +207,17 @@ public class ReplaceNestedTypeReshapeTests
     {
         var s = Shelter();
 
+        var before = s.Clone();
         Reshape(s, r => r
             .Rename("Whiskers", "Fur")
             .Set("Fur", _ => 0, overwrite: false));
 
-        V(s, "Kennels/k1/Occupant/Fur").Should().Be(12);
-        s.Data.Should().NotContainKey("Kennels/k1/Occupant/Whiskers");
+        InlineSnapshot.Validate(MigrationText.Changes(before, s), """
+            (none) → v2
+            ~ Kennels/k1/Occupant/$type: "CAT" → "DOG"
+            + Kennels/k1/Occupant/Fur: 12
+            - Kennels/k1/Occupant/Whiskers: 12
+            """);
     }
 
     [Fact]
@@ -171,12 +225,17 @@ public class ReplaceNestedTypeReshapeTests
     {
         var s = Shelter();
 
+        var before = s.Clone();
         Reshape(s, r => r
             .Set("Name", _ => "Rex")
             .Rename("Name", "Alias"));
 
-        V(s, "Kennels/k1/Occupant/Alias").Should().Be("Rex");
-        s.Data.Should().NotContainKey("Kennels/k1/Occupant/Name");
+        InlineSnapshot.Validate(MigrationText.Changes(before, s), """
+            (none) → v2
+            ~ Kennels/k1/Occupant/$type: "CAT" → "DOG"
+            + Kennels/k1/Occupant/Alias: "Rex"
+            - Kennels/k1/Occupant/Name: "Felix"
+            """);
     }
 
     [Fact]
@@ -184,12 +243,17 @@ public class ReplaceNestedTypeReshapeTests
     {
         var s = Shelter();
 
+        var before = s.Clone();
         Reshape(s, r => r
             .Drop("Tags")
             .Set("Tags/First", _ => "outdoor", overwrite: false));
 
-        V(s, "Kennels/k1/Occupant/Tags/First").Should().Be("outdoor");
-        s.Data.Should().NotContainKey("Kennels/k1/Occupant/Tags/Second");
+        InlineSnapshot.Validate(MigrationText.Changes(before, s), """
+            (none) → v2
+            ~ Kennels/k1/Occupant/$type: "CAT" → "DOG"
+            ~ Kennels/k1/Occupant/Tags/First: "indoor" → "outdoor"
+            - Kennels/k1/Occupant/Tags/Second: "shy"
+            """);
     }
 
     [Fact]
@@ -197,12 +261,15 @@ public class ReplaceNestedTypeReshapeTests
     {
         var s = Shelter();
 
+        var before = s.Clone();
         Reshape(s, r => r
             .Set("Breed", _ => "unknown")
             .Drop("Breed"));
 
-        s.Data.Should().NotContainKey("Kennels/k1/Occupant/Breed");
-        V(s, "Kennels/k1/Occupant/$type").Should().Be(Dog);
+        InlineSnapshot.Validate(MigrationText.Changes(before, s), """
+            (none) → v2
+            ~ Kennels/k1/Occupant/$type: "CAT" → "DOG"
+            """);
     }
 
     private static void Reshape(KVSnapshot snapshot, Action<KVNodeReshapeBuilder> reshape)

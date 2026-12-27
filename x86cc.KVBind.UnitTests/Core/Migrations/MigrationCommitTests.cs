@@ -1,4 +1,5 @@
 using AwesomeAssertions;
+using Meziantou.Framework.InlineSnapshotTesting;
 using x86cc.KVBind.Core;
 using x86cc.KVBind.Core.Migrations;
 using x86cc.KVBind.Core.Model;
@@ -360,24 +361,20 @@ public class MigrationCommitTests
         // Source snapshot is untouched until we apply.
         snapshot.LastMigration.Should().BeNull();
 
-        // Apply and check the resulting v3 shape.
+        var before = snapshot.Clone();
         foreach (var commit in commits)
             snapshot.Apply(commit);
 
-        snapshot.LastMigration.Should().Be("v3");
-
-        // Polymorphic leaf rename hit only the DamagedItem-typed item.
-        snapshot.Data.Should().ContainKey("DamagedItems/g1/DamageCategory");
-        snapshot.Data.Should().NotContainKey("DamagedItems/g1/Category");
-        snapshot.Data["DamagedItems/g1/DamageCategory"].Value.Should().Be("structural");
-        snapshot.Data.Should().ContainKey("DamagedItems/g2/Category"); // VehicleItem left alone
-        snapshot.Data.Should().NotContainKey("DamagedItems/g2/DamageCategory");
-
-        // Remove + backfill + nested-subtype rename.
-        snapshot.Data.Should().NotContainKey("DamagedItems/g1/LegacyNote");
-        snapshot.Data["Policy/Deductible"].Value.Should().Be(500m);
-        snapshot.Data["Claimant/FullName"].Value.Should().Be("Alice");
-        snapshot.Data.Should().NotContainKey("Claimant/Name");
+        // The rename of Category hit only g1, a DamagedItem; g2 is a VehicleItem.
+        InlineSnapshot.Validate(MigrationText.Changes(before, snapshot), """
+            (none) → v3
+            + Claimant/FullName: "Alice"
+            - Claimant/Name: "Alice"
+            - DamagedItems/g1/Category: "structural"
+            + DamagedItems/g1/DamageCategory: "structural"
+            - DamagedItems/g1/LegacyNote: "old"
+            + Policy/Deductible: 500 (Decimal)
+            """);
     }
 
     [Fact]
@@ -389,10 +386,21 @@ public class MigrationCommitTests
 
         KVMigrator.Migrate(snapshot, new[] { migration });
 
-        snapshot.Data.Should().ContainKey("Damages/$items");
-        snapshot.Data.Should().ContainKey("Damages/g1/$type");
-        snapshot.Data.Should().ContainKey("Damages/g1/Category");
-        snapshot.Data.Keys.Should().NotContain(key => key.StartsWith("DamagedItems/"));
+        InlineSnapshot.Validate(MigrationText.Changes(V1Snapshot(), snapshot), """
+            (none) → v2
+            - DamagedItems/$items: ["g1","g2"]
+            - DamagedItems/g1/$type: "DamagedItem"
+            - DamagedItems/g1/Category: "structural"
+            - DamagedItems/g1/LegacyNote: "old"
+            - DamagedItems/g2/$type: "VehicleItem"
+            - DamagedItems/g2/Category: "mechanical"
+            + Damages/$items: ["g1","g2"]
+            + Damages/g1/$type: "DamagedItem"
+            + Damages/g1/Category: "structural"
+            + Damages/g1/LegacyNote: "old"
+            + Damages/g2/$type: "VehicleItem"
+            + Damages/g2/Category: "mechanical"
+            """);
     }
 
     [Fact]

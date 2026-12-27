@@ -17,15 +17,7 @@ internal static class RebaseText
     public static SnapshotText Review(KVRebaseOutcome outcome, KVOverlay overlay)
     {
         var text = new StringBuilder().Append(outcome);
-        foreach (var entry in overlay.Conflicts)
-        {
-            text.Append($"\n{entry.Path}: {entry.Kind} ({Role(entry)}, {entry.Resolution})");
-            text.Append($"\n  base:   {Value(entry.BaseValue)}");
-            text.Append($"\n  theirs: {Value(entry.MainValue)}");
-            text.Append($"\n  mine:   {Value(entry.OursValue)}");
-            if (entry.MergedValue is not null) text.Append($"\n  both:   {Value(entry.MergedValue)}");
-        }
-
+        foreach (var entry in overlay.Conflicts) AppendEntry(text, entry);
         return new SnapshotText(text.ToString());
     }
 
@@ -48,15 +40,16 @@ internal static class RebaseText
         return new SnapshotText(text.ToString());
     }
 
-    private static string Role(KVConflict entry) => entry switch
+    public static void AppendEntry(StringBuilder text, KVConflict entry)
     {
-        { RequiresResolution: true } => "conflict",
-        { IsIncoming: true } => "incoming",
-        { IsFixed: true } => "fixed",
-        _ => "unknown",
-    };
+        text.Append($"\n{entry.Path}: {entry.Kind} ({Role(entry)}, {entry.Resolution})");
+        text.Append($"\n  base:   {Value(entry.BaseValue)}");
+        text.Append($"\n  theirs: {Value(entry.MainValue)}");
+        text.Append($"\n  mine:   {Value(entry.OursValue)}");
+        if (entry.MergedValue is not null) text.Append($"\n  both:   {Value(entry.MergedValue)}");
+    }
 
-    private static string Value(KVValue? value)
+    public static string Value(KVValue? value)
     {
         if (value is null) return "(none)";
         if (value == KVValue.Tombstone) return "(deleted)";
@@ -67,4 +60,12 @@ internal static class RebaseText
             var other => $"{Convert.ToString(other, CultureInfo.InvariantCulture)} ({other.GetType().Name})",
         };
     }
+
+    private static string Role(KVConflict entry) => entry switch
+    {
+        { RequiresResolution: true } => "conflict",
+        { IsIncoming: true } => "incoming",
+        { IsFixed: true } => "fixed",
+        _ => "unknown",
+    };
 }

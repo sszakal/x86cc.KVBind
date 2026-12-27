@@ -1,4 +1,5 @@
 using AwesomeAssertions;
+using Meziantou.Framework.InlineSnapshotTesting;
 using x86cc.KVBind.Core;
 using x86cc.KVBind.Core.Migrations;
 using x86cc.KVBind.Core.Model;
@@ -30,10 +31,13 @@ public class MigrationScenarioTests
     {
         var s = ShelterV1();
 
+        var before = s.Clone();
         KVMigrator.Migrate(s, new[] { KVMigration.Define("v2", m => m.Remove(KVTarget.Root.Seg("LegacyFlag"))) });
 
-        s.Data.Should().NotContainKey("LegacyFlag");
-        s.LastMigration.Should().Be("v2");
+        InlineSnapshot.Validate(MigrationText.Changes(before, s), """
+            (none) → v2
+            - LegacyFlag: "obsolete"
+            """);
     }
 
     // ── Scenario: field added + backfill (a new field with no backfill needs no migration) ────
@@ -42,9 +46,13 @@ public class MigrationScenarioTests
     {
         var s = ShelterV1();
 
+        var before = s.Clone();
         KVMigrator.Migrate(s, new[] { KVMigration.Define("v2", m => m.Backfill(KVTarget.Root.Seg("Region"), _ => "EU")) });
 
-        V(s, "Region").Should().Be("EU");
+        InlineSnapshot.Validate(MigrationText.Changes(before, s), """
+            (none) → v2
+            + Region: "EU"
+            """);
     }
 
     // ── Scenario: field moved to a different parent (/Owner → /Org/Name) ──────
@@ -53,10 +61,14 @@ public class MigrationScenarioTests
     {
         var s = ShelterV1();
 
+        var before = s.Clone();
         KVMigrator.Migrate(s, new[] { KVMigration.Define("v2", m => m.RenameSegment("Owner", "Org/Name")) });
 
-        s.Data.Should().NotContainKey("Owner");
-        V(s, "Org/Name").Should().Be("Acme");
+        InlineSnapshot.Validate(MigrationText.Changes(before, s), """
+            (none) → v2
+            + Org/Name: "Acme"
+            - Owner: "Acme"
+            """);
     }
 
     // ── Scenario: field-group key renamed (Contact → ContactInfo) ─────────────
@@ -65,10 +77,14 @@ public class MigrationScenarioTests
     {
         var s = ShelterV1();
 
+        var before = s.Clone();
         KVMigrator.Migrate(s, new[] { KVMigration.Define("v2", m => m.RenameSegment("Contact", "ContactInfo")) });
 
-        s.Data.Should().NotContainKey("Contact/Phone");
-        V(s, "ContactInfo/Phone").Should().Be("555-0100");
+        InlineSnapshot.Validate(MigrationText.Changes(before, s), """
+            (none) → v2
+            - Contact/Phone: "555-0100"
+            + ContactInfo/Phone: "555-0100"
+            """);
     }
 
     // ── Scenario: collection key renamed (Kennels → Cages), carrying $items + items + nested nodes ──
@@ -77,13 +93,30 @@ public class MigrationScenarioTests
     {
         var s = ShelterV1();
 
+        var before = s.Clone();
         KVMigrator.Migrate(s, new[] { KVMigration.Define("v2", m => m.RenameSegment("Kennels", "Cages")) });
 
-        s.Data.Keys.Should().NotContain(key => key.StartsWith("Kennels"));
-        s.Data.Should().ContainKey("Cages/$items");
-        V(s, "Cages/k1/Occupant/$type").Should().Be(Cat);
-        V(s, "Cages/k1/Occupant/Name").Should().Be("Felix");
-        V(s, "Cages/k2/Occupant/Breed").Should().Be("lab");
+        InlineSnapshot.Validate(MigrationText.Changes(before, s), """
+            (none) → v2
+            + Cages/$items: ["k1","k2"]
+            + Cages/k1/Code: "K1"
+            + Cages/k1/Occupant/$type: "CAT"
+            + Cages/k1/Occupant/Name: "Felix"
+            + Cages/k1/Occupant/Whiskers: 12
+            + Cages/k2/Code: "K2"
+            + Cages/k2/Occupant/$type: "DOG"
+            + Cages/k2/Occupant/Breed: "lab"
+            + Cages/k2/Occupant/Name: "Rex"
+            - Kennels/$items: ["k1","k2"]
+            - Kennels/k1/Code: "K1"
+            - Kennels/k1/Occupant/$type: "CAT"
+            - Kennels/k1/Occupant/Name: "Felix"
+            - Kennels/k1/Occupant/Whiskers: 12
+            - Kennels/k2/Code: "K2"
+            - Kennels/k2/Occupant/$type: "DOG"
+            - Kennels/k2/Occupant/Breed: "lab"
+            - Kennels/k2/Occupant/Name: "Rex"
+            """);
     }
 
     // ── Scenario: nested-node key renamed under collection wildcards (Occupant → Pet, every item) ──
@@ -92,15 +125,27 @@ public class MigrationScenarioTests
     {
         var s = ShelterV1();
 
+        var before = s.Clone();
         KVMigrator.Migrate(s, new[]
         {
             KVMigration.Define("v2", m => m.RenameNode(KVTarget.Root.Seg("Kennels").AnyItem().Seg("Occupant"), "Pet")),
         });
 
-        s.Data.Keys.Should().NotContain(key => key.Contains("/Occupant"));
-        V(s, "Kennels/k1/Pet/$type").Should().Be(Cat);
-        V(s, "Kennels/k1/Pet/Name").Should().Be("Felix");
-        V(s, "Kennels/k2/Pet/Breed").Should().Be("lab");
+        InlineSnapshot.Validate(MigrationText.Changes(before, s), """
+            (none) → v2
+            - Kennels/k1/Occupant/$type: "CAT"
+            - Kennels/k1/Occupant/Name: "Felix"
+            - Kennels/k1/Occupant/Whiskers: 12
+            + Kennels/k1/Pet/$type: "CAT"
+            + Kennels/k1/Pet/Name: "Felix"
+            + Kennels/k1/Pet/Whiskers: 12
+            - Kennels/k2/Occupant/$type: "DOG"
+            - Kennels/k2/Occupant/Breed: "lab"
+            - Kennels/k2/Occupant/Name: "Rex"
+            + Kennels/k2/Pet/$type: "DOG"
+            + Kennels/k2/Pet/Breed: "lab"
+            + Kennels/k2/Pet/Name: "Rex"
+            """);
     }
 
     // ── Scenario: structural override / fix (rewrite an existing value across all items) ─────
@@ -109,6 +154,7 @@ public class MigrationScenarioTests
     {
         var s = ShelterV1();
 
+        var before = s.Clone();
         KVMigrator.Migrate(s, new[]
         {
             KVMigration.Define("v2", m => m.Backfill(
@@ -117,8 +163,11 @@ public class MigrationScenarioTests
                 overwrite: true)),
         });
 
-        V(s, "Kennels/k1/Occupant/Name").Should().Be("Pet:Felix");
-        V(s, "Kennels/k2/Occupant/Name").Should().Be("Pet:Rex");
+        InlineSnapshot.Validate(MigrationText.Changes(before, s), """
+            (none) → v2
+            ~ Kennels/k1/Occupant/Name: "Felix" → "Pet:Felix"
+            ~ Kennels/k2/Occupant/Name: "Rex" → "Pet:Rex"
+            """);
     }
 
     // ── Scenario: polymorphic field rename — only one subtype (Cat's Whiskers → WhiskerCount) ──
@@ -127,6 +176,7 @@ public class MigrationScenarioTests
     {
         var s = ShelterV1();
 
+        var before = s.Clone();
         KVMigrator.Migrate(s, new[]
         {
             KVMigration.Define("v2", m => m.RenameField(
@@ -134,10 +184,12 @@ public class MigrationScenarioTests
                 "WhiskerCount")),
         });
 
-        // Cat item renamed; Dog item never had Whiskers, so nothing leaked onto it.
-        s.Data.Should().NotContainKey("Kennels/k1/Occupant/Whiskers");
-        V(s, "Kennels/k1/Occupant/WhiskerCount").Should().Be(12);
-        s.Data.Should().NotContainKey("Kennels/k2/Occupant/WhiskerCount");
+        // Only the Cat, k1: the Dog never had Whiskers.
+        InlineSnapshot.Validate(MigrationText.Changes(before, s), """
+            (none) → v2
+            + Kennels/k1/Occupant/WhiskerCount: 12
+            - Kennels/k1/Occupant/Whiskers: 12
+            """);
     }
 
     // ── Scenario: replace a nested node TYPE (Cat → Dog) via the DSL, registered on the real model ──
@@ -175,18 +227,16 @@ public class MigrationScenarioTests
         var definition = builder.Build();
         var s = ShelterV1();
 
+        var before = s.Clone();
         KVMigrator.Migrate(s, definition);
 
-        // k1 was a Cat → now a Dog: discriminator swapped, common field kept, unique fields reshaped.
-        V(s, "Kennels/k1/Occupant/$type").Should().Be(Dog);
-        V(s, "Kennels/k1/Occupant/Name").Should().Be("Felix");        // common — untouched
-        s.Data.Should().NotContainKey("Kennels/k1/Occupant/Whiskers"); // Cat-only — dropped
-        V(s, "Kennels/k1/Occupant/Breed").Should().Be("unknown");      // Dog-only — added
-
-        // k2 was already a Dog → completely untouched.
-        V(s, "Kennels/k2/Occupant/$type").Should().Be(Dog);
-        V(s, "Kennels/k2/Occupant/Breed").Should().Be("lab");
-        s.Data.Should().NotContainKey("Kennels/k2/Occupant/Whiskers");
+        // k1 keeps its Name, which both types have; k2 was already a Dog and is untouched.
+        InlineSnapshot.Validate(MigrationText.Changes(before, s), """
+            (none) → v2
+            ~ Kennels/k1/Occupant/$type: "CAT" → "DOG"
+            + Kennels/k1/Occupant/Breed: "unknown"
+            - Kennels/k1/Occupant/Whiskers: 12
+            """);
     }
 
     // ── Scenario: several pending migrations chain, applied in one pass over the real definition ──
@@ -202,15 +252,30 @@ public class MigrationScenarioTests
         var definition = builder.Build();
 
         var s = ShelterV1();
+        var before = s.Clone();
         var commits = KVMigrator.Migrate(s, definition);
 
         commits.Select(c => c.MigrationId).Should().Equal("v2", "v3", "v4");
-        s.LastMigration.Should().Be("v4");
-        s.Data.Should().NotContainKey("LegacyFlag");
 
-        // v4 backfilled onto the v3-renamed path — proves the chain sees each prior migration's output.
-        V(s, "Kennels/k1/Pet/Vaccinated").Should().Be(true);
-        V(s, "Kennels/k1/Pet/Name").Should().Be("Felix");
+        // v4 filled the path that v3 renamed: each migration sees the output of the one before.
+        InlineSnapshot.Validate(MigrationText.Changes(before, s), """
+            (none) → v4
+            - Kennels/k1/Occupant/$type: "CAT"
+            - Kennels/k1/Occupant/Name: "Felix"
+            - Kennels/k1/Occupant/Whiskers: 12
+            + Kennels/k1/Pet/$type: "CAT"
+            + Kennels/k1/Pet/Name: "Felix"
+            + Kennels/k1/Pet/Vaccinated: true
+            + Kennels/k1/Pet/Whiskers: 12
+            - Kennels/k2/Occupant/$type: "DOG"
+            - Kennels/k2/Occupant/Breed: "lab"
+            - Kennels/k2/Occupant/Name: "Rex"
+            + Kennels/k2/Pet/$type: "DOG"
+            + Kennels/k2/Pet/Breed: "lab"
+            + Kennels/k2/Pet/Name: "Rex"
+            + Kennels/k2/Pet/Vaccinated: true
+            - LegacyFlag: "obsolete"
+            """);
     }
 
     // A v1 shelter: kennel k1 holds a Cat, kennel k2 holds a Dog.
@@ -234,8 +299,6 @@ public class MigrationScenarioTests
         snapshot.Data["Kennels/k2/Occupant/Breed"] = "lab";
         return snapshot;
     }
-
-    private static object? V(KVSnapshot s, string path) => s.Data.TryGetValue(path, out var v) ? v?.Value : null;
 }
 
 // ── Test model (manual accessors — no source generator) ───────────────────────────────────────────
