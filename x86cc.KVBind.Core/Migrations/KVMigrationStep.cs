@@ -83,24 +83,9 @@ internal sealed class RemoveStep(KVTarget target) : IKVMigrationStep
     {
         foreach (var path in target.Resolve(source))
         {
-            if (HasPathOrDescendant(source, path))
+            if (source.ContainsUnder(path))
                 delta[path] = KVValue.Tombstone;
         }
-    }
-
-    private static bool HasPathOrDescendant(KVDictionary source, string path)
-    {
-        if (source.ContainsKey(path))
-            return true;
-
-        var prefix = path + "/";
-        foreach (var key in source.Keys)
-        {
-            if (key.StartsWith(prefix, StringComparison.Ordinal))
-                return true;
-        }
-
-        return false;
     }
 }
 

@@ -136,11 +136,7 @@ public static class KVMerge
             {
                 if (v == KVValue.Tombstone)
                 {
-                    foreach (var baseKey in baseSnapshot.Data.Keys)
-                    {
-                        if (KVPath.IsSameOrDescendant(baseKey, k))
-                            changed.Add(baseKey);
-                    }
+                    changed.UnionWith(baseSnapshot.Data.KeysUnder(k));
                 }
                 else
                 {

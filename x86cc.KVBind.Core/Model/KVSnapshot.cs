@@ -53,7 +53,7 @@ public sealed class KVSnapshot
     // Span overload for the allocation-free read path — probes Data via its Ordinal alternate lookup.
     public bool TryGet(ReadOnlySpan<char> path, out KVValue? value)
     {
-        if (this.Data.GetAlternateLookup<ReadOnlySpan<char>>().TryGetValue(path, out var found))
+        if (this.Data.TryGetValue(path, out var found))
         {
             value = found;
             return true;
@@ -63,28 +63,7 @@ public sealed class KVSnapshot
         return false;
     }
 
-    public bool ContainsPathOrDescendant(string path)
-    {
-        if (string.IsNullOrWhiteSpace(path))
-        {
-            return this.Data.Count > 0;
-        }
-
-        if (this.Data.ContainsKey(path))
-        {
-            return true;
-        }
-
-        foreach (var key in this.Data.Keys)
-        {
-            if (KVPath.IsSameOrDescendant(key, path))
-            {
-                return true;
-            }
-        }
-
-        return false;
-    }
+    public bool ContainsPathOrDescendant(string path) => this.Data.ContainsUnder(path);
 
     public void Apply(KVCommit commit)
     {
@@ -98,7 +77,7 @@ public sealed class KVSnapshot
         foreach (var (path, value) in commit.Changes)
         {
             if (value == KVValue.Tombstone)
-                RemovePathOrPrefix(this.Data, path);
+                this.Data.RemoveUnder(path);
             else
                 this.Data[path] = value;
         }
@@ -121,28 +100,6 @@ public sealed class KVSnapshot
         foreach (var commit in commits)
         {
             this.Apply(commit);
-        }
-    }
-
-    private static void RemovePathOrPrefix(Dictionary<string, KVValue> data, string path)
-    {
-        if (data.Remove(path))
-        {
-            return;
-        }
-
-        var keysToRemove = new List<string>();
-        foreach (var key in data.Keys)
-        {
-            if (KVPath.IsSameOrDescendant(key, path))
-            {
-                keysToRemove.Add(key);
-            }
-        }
-
-        foreach (var key in keysToRemove)
-        {
-            data.Remove(key);
         }
     }
 }

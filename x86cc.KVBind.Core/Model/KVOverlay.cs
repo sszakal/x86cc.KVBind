@@ -167,7 +167,7 @@ public sealed class KVOverlay
             return false;
         }
 
-        if (this.Changes.GetAlternateLookup<ReadOnlySpan<char>>().TryGetValue(path, out value)) return true;
+        if (this.Changes.TryGetValue(path, out value)) return true;
         value = null;
         return this.Snapshot.TryGet(path, out value);
     }
@@ -194,7 +194,7 @@ public sealed class KVOverlay
     {
         if (this.Changes.Count == 0) return false;
 
-        var lookup = this.Changes.GetAlternateLookup<ReadOnlySpan<char>>();
+        var lookup = this.Changes;
         if (lookup.TryGetValue(path, out var exact) && exact == KVValue.Tombstone) return true;
 
         var span = path;
@@ -223,11 +223,8 @@ public sealed class KVOverlay
         if (!this.Changes.TryGetValue(path, out var v) || v != KVValue.Tombstone) return;
 
         this.Changes.Remove(path);
-        foreach (var key in this.Snapshot.Data.Keys)
-        {
-            if (KVPath.IsSameOrDescendant(key, path))
-                this.Changes[key] = KVValue.Tombstone;
-        }
+        foreach (var key in this.Snapshot.Data.KeysUnder(path))
+            this.Changes[key] = KVValue.Tombstone;
     }
 
     // Wipes a subtree back to "nothing stored", keeping `keepKey` (e.g. a $type discriminator): draft
@@ -238,12 +235,11 @@ public sealed class KVOverlay
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
         this.GuardWritable(path);
 
-        foreach (var key in this.Changes.Keys.Where(k => KVPath.IsSameOrDescendant(k, path) && !string.Equals(k, keepKey, StringComparison.Ordinal)).ToList())
-            this.Changes.Remove(key);
+        this.Changes.RemoveUnder(path, keepKey);
 
-        foreach (var key in this.Snapshot.Data.Keys)
+        foreach (var key in this.Snapshot.Data.KeysUnder(path))
         {
-            if (KVPath.IsSameOrDescendant(key, path) && !string.Equals(key, keepKey, StringComparison.Ordinal))
+            if (!string.Equals(key, keepKey, StringComparison.Ordinal))
                 this.Changes[key] = KVValue.Tombstone;
         }
     }
@@ -257,14 +253,9 @@ public sealed class KVOverlay
     public bool Remove(string path)
     {
         this.GuardWritable(path);
-        var hadValue = this.Changes.ContainsKey(path)
-                    || this.Changes.Keys.Any(k => KVPath.IsSameOrDescendant(k, path) && !string.Equals(k, path, StringComparison.Ordinal))
-                    || this.Snapshot.ContainsPathOrDescendant(path);
+        var hadValue = this.Changes.ContainsUnder(path) || this.Snapshot.ContainsPathOrDescendant(path);
 
-        // Clear all descendant entries
-        foreach (var key in this.Changes.Keys.Where(k => KVPath.IsSameOrDescendant(k, path)).ToList())
-            this.Changes.Remove(key);
-
+        this.Changes.RemoveUnder(path);
         this.Changes[path] = KVValue.Tombstone;
         return hadValue;
     }
@@ -280,12 +271,7 @@ public sealed class KVOverlay
 
     public bool IsSnapshotBacked(string path) => this.Snapshot.ContainsPathOrDescendant(path);
 
-    public bool HasDraftState(string path)
-    {
-        foreach (var key in this.Changes.Keys)
-            if (KVPath.IsSameOrDescendant(key, path)) return true;
-        return false;
-    }
+    public bool HasDraftState(string path) => this.Changes.ContainsUnder(path);
 
     /// <summary>
     /// Starts a rebase of this draft over the upstream <paramref name="missingCommits"/> (the commits made
@@ -434,8 +420,7 @@ public sealed class KVOverlay
             return null;
         }
 
-        foreach (var key in this.Changes.Keys.Where(k => KVPath.IsSameOrDescendant(k, normalized)).ToList())
-            this.Changes.Remove(key);
+        this.Changes.RemoveUnder(normalized);
 
         return this.RevertItemMembership(normalized);
     }
@@ -638,11 +623,7 @@ public sealed class KVOverlay
         return reverted;
     }
 
-    private void RemoveChangesUnder(string path)
-    {
-        foreach (var key in this.Changes.Keys.Where(k => KVPath.IsSameOrDescendant(k, path)).ToList())
-            this.Changes.Remove(key);
-    }
+    private void RemoveChangesUnder(string path) => this.Changes.RemoveUnder(path);
 
     // Replace the whole subtree with ours, i.e. with the draft's pre-rebase view of it: the draft's own
     // changes stay, base leaves the draft left untouched are pinned where the target differs, and any
@@ -668,14 +649,14 @@ public sealed class KVOverlay
 
         bool DraftDecided(string key) => keepDraft && (this.Changes.ContainsKey(key) || this.IsRemoved(key));
 
-        foreach (var key in this.Snapshot.Data.Keys.Where(k => KVPath.IsSameOrDescendant(k, path) && !DraftDecided(k)).ToList())
+        foreach (var key in this.Snapshot.Data.KeysUnder(path).Where(k => !DraftDecided(k)).ToList())
         {
             this.RebaseTarget!.Data.TryGetValue(key, out var targetValue);
             if (!KVMerge.ValueEquals(this.Snapshot.Data[key], targetValue))
                 this.Changes[key] = this.Snapshot.Data[key]; // differs from target — pin base value.
         }
 
-        foreach (var key in this.RebaseTarget!.Data.Keys.Where(k => KVPath.IsSameOrDescendant(k, path) && !this.Snapshot.Data.ContainsKey(k) && !DraftDecided(k)).ToList())
+        foreach (var key in this.RebaseTarget!.Data.KeysUnder(path).Where(k => !this.Snapshot.Data.ContainsKey(k) && !DraftDecided(k)).ToList())
         {
             this.Changes[key] = KVValue.Tombstone; // target-only leaf — remove it so base (absence) wins.
         }
