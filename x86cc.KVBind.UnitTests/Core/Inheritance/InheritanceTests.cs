@@ -58,6 +58,73 @@ public class InheritanceTests
         ((Action)(() => child.Signatory!.Name = "Other")).Should().Throw<InvalidOperationException>().WithMessage("Path 'Signatory/Name' is inherited from the parent and is read-only.");
     }
 
+    // A rejected edit must leave the objects as they were too, not only the draft.
+    [Fact]
+    public void Rejected_edits_of_inherited_members_change_nothing()
+    {
+        var parent = ParentSnapshot();
+        parent.Data["Parties/$items"] = KVValue.FromObject(new[] { "pa", "pb" });
+        parent.Data["Parties/pb/$type"] = "ContractParty";
+        parent.Data["Parties/pb/Name"] = "Beta";
+        var child = BindChild(BuildDefinition(), parent);
+        var party = child.Parties.GetById("pa")!;
+        var signatory = child.Signatory!;
+        var log = new List<string>();
+        void Try(string edit, Action apply)
+        {
+            var error = "accepted";
+            try
+            {
+                apply();
+            }
+            catch (InvalidOperationException exception)
+            {
+                error = exception.Message;
+            }
+
+            var parties = string.Join(", ", child.Parties.Select(item => $"{item.ItemId()} {item.Name}"));
+            log.Add($"{edit}: {error}\n  {child.MasterTerms} | {child.Header.Region} | {parties} | {child.Signatory?.Name}, same objects: {ReferenceEquals(party, child.Parties.GetById("pa")) && ReferenceEquals(signatory, child.Signatory)}");
+        }
+
+        Try("terms", () => child.MasterTerms = "x");
+        Try("region", () => child.Header.Region = "x");
+        Try("reset header", () => child.Header.Reset());
+        Try("create", () => child.Parties.Create("new"));
+        Try("remove", () => child.Parties.RemoveById("pa"));
+        Try("move", () => child.Parties.MoveById("pb", 0));
+        Try("rename", () => party.Name = "x");
+        Try("reset item", () => party.Reset());
+        Try("other signatory", () => child.Signatory = new CompanySignatory());
+        Try("no signatory", () => child.Signatory = null);
+        Try("sign as", () => signatory.Name = "x");
+
+        InlineSnapshot.Validate(new SnapshotText(string.Join('\n', log)), """
+            terms: Path 'MasterTerms' is inherited from the parent and is read-only.
+              Net 30 | EU | pa Acme, pb Beta | Jane, same objects: True
+            region: Path 'Header/Region' is inherited from the parent and is read-only.
+              Net 30 | EU | pa Acme, pb Beta | Jane, same objects: True
+            reset header: Path 'Header' is inherited from the parent and is read-only.
+              Net 30 | EU | pa Acme, pb Beta | Jane, same objects: True
+            create: Path 'Parties/new/$type' is inherited from the parent and is read-only.
+              Net 30 | EU | pa Acme, pb Beta | Jane, same objects: True
+            remove: Path 'Parties/pa' is inherited from the parent and is read-only.
+              Net 30 | EU | pa Acme, pb Beta | Jane, same objects: True
+            move: Path 'Parties/$items' is inherited from the parent and is read-only.
+              Net 30 | EU | pa Acme, pb Beta | Jane, same objects: True
+            rename: Path 'Parties/pa/Name' is inherited from the parent and is read-only.
+              Net 30 | EU | pa Acme, pb Beta | Jane, same objects: True
+            reset item: Path 'Parties/pa' is inherited from the parent and is read-only.
+              Net 30 | EU | pa Acme, pb Beta | Jane, same objects: True
+            other signatory: Path 'Signatory' is inherited from the parent and is read-only.
+              Net 30 | EU | pa Acme, pb Beta | Jane, same objects: True
+            no signatory: Path 'Signatory' is inherited from the parent and is read-only.
+              Net 30 | EU | pa Acme, pb Beta | Jane, same objects: True
+            sign as: Path 'Signatory/Name' is inherited from the parent and is read-only.
+              Net 30 | EU | pa Acme, pb Beta | Jane, same objects: True
+            """);
+        child.Model.Overlay.Changes.Keys.Should().NotContain(path => IsInheritedPath(path));
+    }
+
     [Fact]
     public void Patch_targeting_an_inherited_path_throws()
     {

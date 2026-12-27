@@ -194,9 +194,13 @@ public class KVCollectionNode<TItem> : KVCollectionNodeBase, IEnumerable<TItem>
         var currentIndex = this.orderedItemIds.IndexOf(itemId);
         if (currentIndex < 0 || currentIndex == toIndex) return currentIndex >= 0;
 
+        // The store first: it rejects reordering inherited items, which must then keep their order.
+        var reordered = this.orderedItemIds.ToList();
+        reordered.RemoveAt(currentIndex);
+        reordered.Insert(toIndex, itemId);
+        this.Model.Overlay.Set(this.ItemsPath, new KVValue<string[]>(reordered.ToArray()));
         this.orderedItemIds.RemoveAt(currentIndex);
         this.orderedItemIds.Insert(toIndex, itemId);
-        this.WriteItemsKey();
         this.EmitCollectionChange(itemId, oldValue: currentIndex, newValue: toIndex, KVChangeKind.Moved);
         return true;
     }

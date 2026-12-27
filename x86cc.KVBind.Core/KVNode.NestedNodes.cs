@@ -98,18 +98,27 @@ public abstract partial class KVNode
 
         var definition = this.GetNestedNodeDefinition(nestedNodeKey);
         var nestedModel = this.GetNestedNodeModel(nestedNodeKey);
+        var typeDefinition = value is null ? null : definition.GetTypeDefinition(value.GetType());
+
+        // Before anything is cleared: the node already in this slot stays as it is, and one that is in use
+        // somewhere else is rejected.
+        if (value is not null)
+        {
+            if (ReferenceEquals(value, this.GetNestedNode<TBase>(nestedNodeKey))) return;
+            if (value is { IsDetached: false, IsBound: true }) throw BoundElsewhereException(value.GetType());
+        }
+
         var oldTypeToken = KVNestedNode.GetItemType(nestedModel);
         ClearNestedNodeModel(nestedModel);
         this.DetachActiveNestedNode(nestedNodeKey);
 
-        if (value is null)
+        if (value is null || typeDefinition is null)
         {
             KVNestedNode.ClearItemType(nestedModel);
             this.EmitNestedNodeChange(nestedNodeKey, oldTypeToken, newNode: null);
             return;
         }
 
-        var typeDefinition = definition.GetTypeDefinition(value.GetType());
         KVNestedNode.SetItemType(nestedModel, typeDefinition.TypeToken);
         value.BindRuntime(nestedModel, typeDefinition.NodeDefinition, this);
         (this.activeNestedNodes ??= new(StringComparer.Ordinal))[nestedNodeKey] = new ActiveNestedNode(value, typeDefinition.TypeToken, nestedModel);

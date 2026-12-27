@@ -10,7 +10,7 @@ namespace x86cc.KVBind.Core.Model;
 // stored data. The elements themselves are not copied.
 internal static class KVListValue
 {
-    private static readonly ConcurrentDictionary<Type, ListCopier?> ListCopiers = new();
+    private static readonly ConcurrentDictionary<Type, IListCopier?> ListCopiers = new();
 
     internal static TValue Copy<TValue>(TValue value)
     {
@@ -19,7 +19,7 @@ internal static class KVListValue
         if (value is not IList) return value;
 
         var copier = ListCopiers.GetOrAdd(value.GetType(), CreateListCopier);
-        return copier is null ? value : (TValue)copier.Copy(value);
+        return copier is null ? value : (TValue)copier.CopyOf(value);
     }
 
     // Equal, where two lists of the same type are equal when their elements are.
@@ -29,18 +29,18 @@ internal static class KVListValue
         return a is IList && b is IList && a.GetType() == b.GetType() && KVValue.StructuralEquals(a, b);
     }
 
-    private static ListCopier? CreateListCopier(Type type) =>
+    private static IListCopier? CreateListCopier(Type type) =>
         type.IsGenericType && type.GetGenericTypeDefinition() == typeof(List<>)
-            ? (ListCopier)Activator.CreateInstance(typeof(ListCopier<>).MakeGenericType(type.GetGenericArguments()))!
+            ? (IListCopier)Activator.CreateInstance(typeof(ListCopier<>).MakeGenericType(type.GetGenericArguments()))!
             : null;
 
-    private abstract class ListCopier
+    private interface IListCopier
     {
-        public abstract object Copy(object list);
+        object CopyOf(object list);
     }
 
-    private sealed class ListCopier<TElement> : ListCopier
+    private sealed class ListCopier<TElement> : IListCopier
     {
-        public override object Copy(object list) => new List<TElement>((List<TElement>)list);
+        public object CopyOf(object list) => new List<TElement>((List<TElement>)list);
     }
 }

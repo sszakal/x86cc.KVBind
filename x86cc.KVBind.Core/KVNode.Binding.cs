@@ -65,13 +65,15 @@ public abstract partial class KVNode
         if (this.isDetached) throw DetachedException(this.GetType());
     }
 
+    private static InvalidOperationException BoundElsewhereException(Type type) => new(
+        $"'{type.Name}' is already bound to a different context. " +
+        "Each KVNode instance is tied to exactly one parent context.");
+
     private void EnsureNotBoundElsewhere(KVNodeDefinition definition, KVNodeBase? parent)
     {
         if (!this.isDetached && this.IsBound && (!ReferenceEquals(this.Parent, parent) || !ReferenceEquals(this.Definition, definition)))
         {
-            throw new InvalidOperationException(
-                $"'{this.GetType().Name}' is already bound to a different context. " +
-                "Each KVNode instance is tied to exactly one parent context.");
+            throw BoundElsewhereException(this.GetType());
         }
     }
 
