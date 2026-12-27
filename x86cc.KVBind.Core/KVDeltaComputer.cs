@@ -5,7 +5,7 @@ namespace x86cc.KVBind.Core;
 
 internal static class KVDeltaComputer
 {
-    internal static KVChangeDeltaGroup Compute(KVNode node, string nodePath, bool isCollectionItem)
+    internal static KVChangeDeltaGroup Compute(KVNode node, string nodePath, bool isCollectionItem, KVChangedPaths? changed)
     {
         var deltas = new List<KVChangeDelta>();
 
@@ -22,9 +22,9 @@ internal static class KVDeltaComputer
         AddFieldDeltas(node, nodePath, deltas);
 
         var children = new List<KVChangeDeltaGroup>();
-        AddFieldGroupChildren(node, nodePath, children);
-        AddCollectionChildren(node, nodePath, children);
-        AddNestedNodeChanges(node, nodePath, deltas, children);
+        AddFieldGroupChildren(node, nodePath, children, changed);
+        AddCollectionChildren(node, nodePath, children, changed);
+        AddNestedNodeChanges(node, nodePath, deltas, children, changed);
 
         return new KVChangeDeltaGroup(deltas, children);
     }
@@ -55,41 +55,44 @@ internal static class KVDeltaComputer
     }
 
     // Field group children.
-    private static void AddFieldGroupChildren(KVNode node, string nodePath, List<KVChangeDeltaGroup> children)
+    private static void AddFieldGroupChildren(KVNode node, string nodePath, List<KVChangeDeltaGroup> children, KVChangedPaths? changed)
     {
         foreach (var childDef in node.Definition.Nodes)
         {
+            var childPath = KVPath.Combine(nodePath, childDef.SubSegmentPath);
+            if (changed?.Reaches(childPath) == false) continue;
             var childNode = childDef.GetChildNode(node);
             if (childNode is null) continue;
-            var childPath = KVPath.Combine(nodePath, childDef.SubSegmentPath);
-            AddIfChanged(children, childNode.ComputeDeltas(childPath, false));
+            AddIfChanged(children, childNode.ComputeDeltas(childPath, false, changed));
         }
     }
 
     // Collections.
-    private static void AddCollectionChildren(KVNode node, string nodePath, List<KVChangeDeltaGroup> children)
+    private static void AddCollectionChildren(KVNode node, string nodePath, List<KVChangeDeltaGroup> children, KVChangedPaths? changed)
     {
         foreach (var collDef in node.Definition.Collections)
         {
+            var collPath = KVPath.Combine(nodePath, collDef.SubSegmentPath);
+            if (changed?.Reaches(collPath) == false) continue;
             var collNode = collDef.GetCollection(node);
             if (collNode is not KVCollectionNodeBase collBase) continue;
-            var collPath = KVPath.Combine(nodePath, collDef.SubSegmentPath);
-            AddIfChanged(children, collBase.ComputeDeltas(collPath));
+            AddIfChanged(children, collBase.ComputeDeltas(collPath, changed));
         }
     }
 
     // Nested nodes: an active node contributes its own changes; a dropped one is a slot-level removal.
-    private static void AddNestedNodeChanges(KVNode node, string nodePath, List<KVChangeDelta> deltas, List<KVChangeDeltaGroup> children)
+    private static void AddNestedNodeChanges(KVNode node, string nodePath, List<KVChangeDelta> deltas, List<KVChangeDeltaGroup> children, KVChangedPaths? changed)
     {
         foreach (var nestedDef in node.Definition.NestedNodes)
         {
             var nestedPath = KVPath.Combine(nodePath, nestedDef.SubSegmentPath);
+            if (changed?.Reaches(nestedPath) == false) continue;
             var slotModel = node.GetNestedNodeModel(nestedDef.SubSegmentPath);
             var activeNode = node.GetActiveNestedNode(nestedDef, slotModel);
 
             if (activeNode is not null)
             {
-                AddIfChanged(children, activeNode.ComputeDeltas(nestedPath, false));
+                AddIfChanged(children, activeNode.ComputeDeltas(nestedPath, false, changed));
             }
             else
             {

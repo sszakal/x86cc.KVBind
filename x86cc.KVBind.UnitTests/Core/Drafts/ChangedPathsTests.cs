@@ -1,0 +1,243 @@
+using AwesomeAssertions;
+using x86cc.KVBind.Core;
+using x86cc.KVBind.Core.Model;
+
+namespace x86cc.KVBind.UnitTests.Core.Drafts;
+
+// GetAllChanges only enters the subtrees the draft touched. These tests hold it against the walk over the
+// whole aggregate, on a recursive model with groups, collections and nested nodes.
+public class ChangedPathsTests
+{
+    private static readonly KVNodeDefinition Definition = BuildDefinition();
+
+    public static TheoryData<int> Seeds => [.. Enumerable.Range(1, 60)];
+
+    [Theory]
+    [MemberData(nameof(Seeds))]
+    public void AnyDraft_ReportsTheSameChangesAsAFullWalk(int seed)
+    {
+        var random = new Random(seed);
+        var root = CommittedTree();
+        for (var step = 0; step < 25; step++)
+        {
+            Edit(root, random);
+            AssertSameAsFullWalk(root, $"seed {seed}, step {step}");
+        }
+    }
+
+    [Theory]
+    [InlineData("Info")]
+    [InlineData("Parts")]
+    [InlineData("Parts/a/Info")]
+    [InlineData("Parts/a/Detail")]
+    [InlineData("Parts/a/Detail/Parts")]
+    [InlineData("Parts/a")]
+    public void AWholeSubtreeRemovedInTheOverlay_ReportsTheSameChangesAsAFullWalk(string path)
+    {
+        var overlay = KVOverlay.Create(CommittedTree().Model.Overlay.Snapshot, "bob");
+        overlay.Remove(path);
+
+        AssertSameAsFullWalk(KVRootNode.Create<ChangedRoot>(overlay, Definition), path);
+    }
+
+    // The deletion is recorded on the group alone; the items beneath it are still reported.
+    [Fact]
+    public void AGroupRemovedInTheOverlay_ReportsTheItemsItHeld()
+    {
+        var overlay = KVOverlay.Create(CommittedTree().Model.Overlay.Snapshot, "bob");
+        overlay.Remove("Info");
+
+        var root = KVRootNode.Create<ChangedRoot>(overlay, Definition);
+
+        Describe(root.GetAllChanges().Changes).Should().Equal("Removed Info/Notes/n1");
+    }
+
+    [Fact]
+    public void ChangesInDifferentBranches_AreAllReported()
+    {
+        var root = CommittedTree();
+
+        root.Patch(
+            KVPatchOperation.Set("/Title", "new"),
+            KVPatchOperation.Set("/Info/Code", "new"),
+            KVPatchOperation.Set("/Parts/a/Detail/Parts/a1/Info/Code", "new"),
+            KVPatchOperation.Remove("/Parts/b"),
+            KVPatchOperation.Init("/Parts/c/Detail", "LEAF"));
+
+        Describe(root.GetAllChanges().Changes).Should().BeEquivalentTo(
+            "Updated Title",
+            "Updated Info/Code",
+            "Updated Parts/a/Detail/Parts/a1/Info/Code",
+            "Removed Parts/b",
+            "Updated Parts/c/Detail");
+    }
+
+    [Fact]
+    public void AnUntouchedDraft_HasNoChanges() => CommittedTree().GetAllChanges().Changes.Should().BeEmpty();
+
+    private static void AssertSameAsFullWalk(ChangedRoot root, string because)
+    {
+        var changes = Describe(root.GetAllChanges().Changes);
+        var all = Describe(root.ComputeDeltas(string.Empty, isCollectionItem: false, changed: null).Flatten());
+        changes.Should().Equal(all, because);
+    }
+
+    private static string[] Describe(IEnumerable<KVChangeDelta> changes) =>
+        [.. changes.Select(change => $"{change.ChangeType} {change.Path}")];
+
+    // Three parts, each an assembly of two parts, each of those an assembly of one: committed and rebound.
+    private static ChangedRoot CommittedTree()
+    {
+        var root = KVRootNode.CreateNew<ChangedRoot>(KVOverlay.Create(new KVSnapshot(), "alice"), Definition);
+        root.Title = "title";
+        root.Info.Code = "code";
+        root.Info.Notes.Create("n1").Text = "note";
+        foreach (var id in new[] { "a", "b", "c" })
+        {
+            AddAssembly(root, "/Parts", id);
+            foreach (var child in new[] { $"{id}1", $"{id}2" })
+            {
+                AddAssembly(root, $"/Parts/{id}/Detail/Parts", child);
+                AddAssembly(root, $"/Parts/{id}/Detail/Parts/{child}/Detail/Parts", $"{child}x");
+            }
+        }
+
+        var snapshot = root.Model.Overlay.Snapshot.Clone();
+        snapshot.Apply(root.CreateCommit(DateTimeOffset.UtcNow));
+        return KVRootNode.Create<ChangedRoot>(KVOverlay.Create(snapshot, "bob"), Definition);
+    }
+
+    private static void AddAssembly(ChangedRoot root, string collection, string id) => root.Patch(
+        KVPatchOperation.Add(collection, new KVAddPatchPayload(id)),
+        KVPatchOperation.Set($"{collection}/{id}/Name", id),
+        KVPatchOperation.Set($"{collection}/{id}/Info/Code", id),
+        KVPatchOperation.Init($"{collection}/{id}/Detail", "ASSEMBLY"));
+
+    // One random edit at a random depth.
+    private static void Edit(ChangedRoot root, Random random)
+    {
+        var collection = "/Parts";
+        var parts = root.Parts;
+        while (true)
+        {
+            var ids = parts.GetActiveItemIds();
+            if (ids.Count == 0 || random.Next(8) == 0)
+            {
+                root.Patch(KVPatchOperation.Add(collection, new KVAddPatchPayload($"n{random.Next(1_000_000)}")));
+                return;
+            }
+
+            var id = ids[random.Next(ids.Count)];
+            var part = parts.GetById(id)!;
+            var path = $"{collection}/{id}";
+            if (part.Detail is ChangedAssembly assembly && random.Next(3) > 0)
+            {
+                parts = assembly.Parts;
+                collection = $"{path}/Detail/Parts";
+                continue;
+            }
+
+            root.Patch(random.Next(11) switch
+            {
+                0 => KVPatchOperation.Set($"{path}/Name", $"v{random.Next(3)}"),
+                1 => KVPatchOperation.Set($"{path}/Name", id), // often back to the committed value
+                2 => KVPatchOperation.Set($"{path}/Info/Code", $"v{random.Next(3)}"),
+                3 => KVPatchOperation.Unset($"{path}/Name"),
+                4 => KVPatchOperation.Remove(path),
+                5 => KVPatchOperation.Move(path, random.Next(ids.Count)),
+                6 => KVPatchOperation.Init($"{path}/Detail", "ASSEMBLY"),
+                7 => KVPatchOperation.Init($"{path}/Detail", "LEAF"),
+                8 when part.Detail is not null => KVPatchOperation.Drop($"{path}/Detail"),
+                9 => KVPatchOperation.Reset(path),
+                _ => KVPatchOperation.Discard(path),
+            });
+            return;
+        }
+    }
+
+    private static KVNodeDefinition BuildDefinition()
+    {
+        var assembly = new KVBindBuilder<ChangedAssembly>();
+
+        void Part(KVBindBuilder<ChangedPart> part)
+        {
+            part.Field(x => x.Name);
+            part.FieldGroup(x => x.Info, info => info.Field(x => x.Code));
+            part.NestedNode(x => x.Detail, detail => detail
+                .Bind<ChangedAssembly>("ASSEMBLY", assembly.SelfReference)
+                .Bind<ChangedLeaf>("LEAF", leaf => leaf.Field(x => x.Supplier)));
+        }
+
+        assembly.Collection(x => x.Parts, parts => parts.Item<ChangedPart>(Part));
+        assembly.Build();
+
+        var root = new KVBindBuilder<ChangedRoot>();
+        root.Field(x => x.Title);
+        root.FieldGroup(x => x.Info, info =>
+        {
+            info.Field(x => x.Code);
+            info.Collection(x => x.Notes, notes => notes.Item<ChangedNote>(note => note.Field(x => x.Text)));
+        });
+        root.Collection(x => x.Parts, parts => parts.Item<ChangedPart>(Part));
+        return root.Build();
+    }
+}
+
+public partial class ChangedRoot : KVRootNode
+{
+    [KVBind("Title")]
+    public partial string? Title { get; set; }
+
+    [KVBind("Info")]
+    public ChangedRootInfo Info { get; } = new();
+
+    [KVBind("Parts")]
+    public KVCollectionNode<ChangedPart> Parts { get; } = new();
+}
+
+public partial class ChangedRootInfo : KVFieldGroupNode
+{
+    [KVBind("Code")]
+    public partial string? Code { get; set; }
+
+    [KVBind("Notes")]
+    public KVCollectionNode<ChangedNote> Notes { get; } = new();
+}
+
+public partial class ChangedNote : KVCollectionItemNode
+{
+    [KVBind("Text")]
+    public partial string? Text { get; set; }
+}
+
+public partial class ChangedInfo : KVFieldGroupNode
+{
+    [KVBind("Code")]
+    public partial string? Code { get; set; }
+}
+
+public partial class ChangedPart : KVCollectionItemNode
+{
+    [KVBind("Name")]
+    public partial string? Name { get; set; }
+
+    [KVBind("Info")]
+    public ChangedInfo Info { get; } = new();
+
+    [KVBind("Detail")]
+    public partial ChangedDetail? Detail { get; private set; }
+}
+
+public abstract class ChangedDetail : KVNestedNode;
+
+public partial class ChangedAssembly : ChangedDetail
+{
+    [KVBind("Parts")]
+    public KVCollectionNode<ChangedPart> Parts { get; } = new();
+}
+
+public partial class ChangedLeaf : ChangedDetail
+{
+    [KVBind("Supplier")]
+    public partial string? Supplier { get; set; }
+}

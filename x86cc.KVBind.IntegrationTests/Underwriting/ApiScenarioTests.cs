@@ -43,7 +43,7 @@ public sealed class ApiScenarioTests(SampleApiFixture fixture)
             Set("/Classification/Exclusions", JsonDocument.Parse("[\"war\",\"cyber\"]").RootElement));
         await this.CommitAsync(id, draft, "alice");
 
-        var data = (await fixture.Service().GetSnapshotAsync(this.Underwriting, id, default))!.Data;
+        var data = (await fixture.Service().GetSnapshotAsync(this.Underwriting, id, default))!.Data.ToJsonObject();
         var basics = data["Basics"]!.AsObject();
         basics["YearsInBusiness"]!.GetValue<int>().Should().Be(12);
         basics["AnnualRevenue"]!.GetValue<decimal>().Should().Be(2_500_000.5m);
@@ -64,9 +64,9 @@ public sealed class ApiScenarioTests(SampleApiFixture fixture)
     {
         var created = await fixture.Service().CreateAsync(this.Underwriting, new CreateAggregateRequest("alice", Values("Basics/ApplicationNumber", "UW-2001")), default);
 
-        created.Data["Status"]!.GetValue<string>().Should().Be("draft");
-        created.Data["Questions"]!.AsArray().Should().HaveCount(3);
-        created.Data["Insured"]!["$type"]!.GetValue<string>().Should().Be("COMPANY");
+        created.Data.ToJsonObject()["Status"]!.GetValue<string>().Should().Be("draft");
+        created.Data.ToJsonObject()["Questions"]!.AsArray().Should().HaveCount(3);
+        created.Data.ToJsonObject()["Insured"]!["$type"]!.GetValue<string>().Should().Be("COMPANY");
 
         var invalid = () => fixture.Service().CreateAsync(this.Underwriting, new CreateAggregateRequest("alice", Values("Basics/ApplicationNumber", "nope")), default);
         await invalid.Should().ThrowAsync<x86cc.KVBind.Core.KVChangeSetValidationException>();
@@ -99,7 +99,7 @@ public sealed class ApiScenarioTests(SampleApiFixture fixture)
         var reset = await fixture.Service().ResetDraftAsync(this.Underwriting, id, draft, default);
 
         reset!.PendingEvents.Should().BeEmpty();
-        reset.Data["Status"]!.GetValue<string>().Should().Be("draft");
+        reset.Data.ToJsonObject()["Status"]!.GetValue<string>().Should().Be("draft");
     }
 
     [Fact]
@@ -137,7 +137,7 @@ public sealed class ApiScenarioTests(SampleApiFixture fixture)
         await fixture.Service().FinishRebaseAsync(this.Underwriting, id, bob, default);
         await this.CommitAsync(id, bob, "bob");
 
-        var data = (await fixture.Service().GetSnapshotAsync(this.Underwriting, id, default))!.Data;
+        var data = (await fixture.Service().GetSnapshotAsync(this.Underwriting, id, default))!.Data.ToJsonObject();
         data["Basics"]!["ApplicantName"]!.GetValue<string>().Should().Be("Acme");
         data["Contact"]!["Phone"]!.GetValue<string>().Should().Be("+44 20 7946 0000");
     }
@@ -171,7 +171,7 @@ public sealed class ApiScenarioTests(SampleApiFixture fixture)
         await this.PatchAsync(id, bob, Set("/Premises/Floors", 7)); // a value neither side had: an ordinary edit
         await this.CommitAsync(id, bob, "bob");
 
-        var data = (await fixture.Service().GetSnapshotAsync(this.Underwriting, id, default))!.Data;
+        var data = (await fixture.Service().GetSnapshotAsync(this.Underwriting, id, default))!.Data.ToJsonObject();
         data["Basics"]!["ApplicantName"]!.GetValue<string>().Should().Be("Alice's name");
         data["Contact"]!["Email"]!.GetValue<string>().Should().Be("b@x.io");
         data["Premises"]!["Floors"]!.GetValue<int>().Should().Be(7);
@@ -215,7 +215,7 @@ public sealed class ApiScenarioTests(SampleApiFixture fixture)
 
         cancelled!.IsRebasing.Should().BeFalse();
         cancelled.IsStale.Should().BeTrue();
-        cancelled.Data["Basics"]!["ApplicantName"]!.GetValue<string>().Should().Be("B");
+        cancelled.Data.ToJsonObject()["Basics"]!["ApplicantName"]!.GetValue<string>().Should().Be("B");
     }
 
     [Fact]
@@ -239,9 +239,9 @@ public sealed class ApiScenarioTests(SampleApiFixture fixture)
 
         var finished = await fixture.Service().FinishRebaseAsync(this.Underwriting, id, bob, default);
 
-        finished!.Data["TotalInsuredValue"]!.GetValue<decimal>().Should().Be(350m, "Alice's 300 plus Bob's 50, recomputed after the merge");
-        finished.Data["LocationCount"]!.GetValue<int>().Should().Be(2);
-        finished.Data["LastRecalculation"]!.GetValue<string>().Should().Be("Replaced");
+        finished!.Data.ToJsonObject()["TotalInsuredValue"]!.GetValue<decimal>().Should().Be(350m, "Alice's 300 plus Bob's 50, recomputed after the merge");
+        finished.Data.ToJsonObject()["LocationCount"]!.GetValue<int>().Should().Be(2);
+        finished.Data.ToJsonObject()["LastRecalculation"]!.GetValue<string>().Should().Be("Replaced");
         finished.PendingEvents.Should().BeEmpty("only computed reactions run after a rebase");
     }
 
@@ -272,7 +272,7 @@ public sealed class ApiScenarioTests(SampleApiFixture fixture)
         await fixture.Service().FinishRebaseAsync(this.Underwriting, id, bob, default);
         await this.CommitAsync(id, bob, "bob");
 
-        var data = (await fixture.Service().GetSnapshotAsync(this.Underwriting, id, default))!.Data;
+        var data = (await fixture.Service().GetSnapshotAsync(this.Underwriting, id, default))!.Data.ToJsonObject();
         data["Tags"]!.AsArray().Select(tag => tag!.GetValue<string>()).Should().Equal("referral", "large_risk", "renewal_review");
         data["Classification"]!["Exclusions"]!.AsArray().Select(e => e!.GetValue<string>()).Should().Equal("nuclear", "war");
     }
@@ -299,7 +299,7 @@ public sealed class ApiScenarioTests(SampleApiFixture fixture)
         await choose.Should().ThrowAsync<Exception>();
 
         var finished = await fixture.Service().FinishRebaseAsync(this.Underwriting, id, bob, default);
-        finished!.Data["Locations"]!.AsArray().Select(location => location!["$id"]!.GetValue<string>()).Should().Equal("a", "b", "c");
+        finished!.Data.ToJsonObject()["Locations"]!.AsArray().Select(location => location!["$id"]!.GetValue<string>()).Should().Equal("a", "b", "c");
     }
 
     [Fact]
@@ -315,7 +315,7 @@ public sealed class ApiScenarioTests(SampleApiFixture fixture)
         var results = await Task.WhenAll(Wrap(one), Wrap(two));
 
         var reloaded = await fixture.Service().GetDraftAsync(this.Underwriting, id, draft, default);
-        var appliedBoth = reloaded!.Data["Basics"]!["ApplicantName"] is not null && reloaded.Data["Contact"]!["Phone"] is not null;
+        var appliedBoth = reloaded!.Data.ToJsonObject()["Basics"]!["ApplicantName"] is not null && reloaded.Data.ToJsonObject()["Contact"]!["Phone"] is not null;
         (appliedBoth || results.Any(r => r is ConcurrencyException)).Should().BeTrue("a concurrent save either serializes or is rejected, never silently lost");
     }
 
@@ -348,7 +348,7 @@ public sealed class ApiScenarioTests(SampleApiFixture fixture)
         var snapshot = await fixture.Service().GetSnapshotAsync(this.Underwriting, legacy.Id, default);
 
         snapshot!.SchemaVersion.Should().Be(UnderwritingDefinitionBuilder.SchemaVersion);
-        var data = snapshot.Data;
+        var data = snapshot.Data.ToJsonObject();
         data["Basics"]!["ApplicantName"]!.GetValue<string>().Should().StartWith("Legacy Holdings", "v1 renamed InsuredName");
         data["Basics"]!["Channel"]!.GetValue<string>().Should().Be("Broker", "v1 backfilled the channel");
         data["Insured"]!["$type"]!.GetValue<string>().Should().Be("PERSON", "v2 replaced the INDIVIDUAL type");
@@ -383,7 +383,7 @@ public sealed class ApiScenarioTests(SampleApiFixture fixture)
         await this.PatchAsync(legacy.Id, draft, Set("/Insured/DateOfBirth", "1980-05-05"));
         var commit = await this.CommitAsync(legacy.Id, draft, "alice");
 
-        commit.Snapshot.Data["Insured"]!["DateOfBirth"]!.GetValue<string>().Should().Be("1980-05-05");
+        commit.Snapshot.Data.ToJsonObject()["Insured"]!["DateOfBirth"]!.GetValue<string>().Should().Be("1980-05-05");
     }
 
     // ── 1n: inheritance ─────────────────────────────────────────────────────────
@@ -397,7 +397,7 @@ public sealed class ApiScenarioTests(SampleApiFixture fixture)
 
         child.ParentId.Should().Be(parent);
         child.InheritedPaths.Should().Contain("Program");
-        child.Data["Program"]!["ProgramName"]!.GetValue<string>().Should().Be("Contractors 2027");
+        child.Data.ToJsonObject()["Program"]!["ProgramName"]!.GetValue<string>().Should().Be("Contractors 2027");
 
         var draft = await this.OpenAsync(child.Id, "alice");
         var write = () => this.PatchAsync(child.Id, draft, Set("/Program/ProgramName", "Mine"));
@@ -415,7 +415,7 @@ public sealed class ApiScenarioTests(SampleApiFixture fixture)
         await this.CommitAsync(parent, parentDraft, "admin");
 
         var reloaded = await fixture.Service().GetSnapshotAsync(this.Underwriting, child.Id, default);
-        reloaded!.Data["Program"]!["Carrier"]!.GetValue<string>().Should().Be("New Carrier");
+        reloaded!.Data.ToJsonObject()["Program"]!["Carrier"]!.GetValue<string>().Should().Be("New Carrier");
     }
 
     [Fact]

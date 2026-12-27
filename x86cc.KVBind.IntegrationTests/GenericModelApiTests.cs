@@ -1,3 +1,4 @@
+using System.Text.Json;
 using AwesomeAssertions;
 using x86cc.KVBind.Core;
 using x86cc.KVBind.Core.Migrations;
@@ -56,7 +57,7 @@ public sealed class GenericModelApiTests
             KVPatchOperation.Init("/Claimant", "PERSON"),
             KVPatchOperation.Set("/Claimant/FullName", "Ann"));
 
-        var data = AggregateDataProjector.Project(overlay, Claims.Definition);
+        var data = new AggregateData(overlay, Claims.Definition).ToJsonObject();
 
         data["ClaimNumber"]!.GetValue<string>().Should().Be("C-1");
         data["Status"]!.GetValue<string>().Should().Be("draft");
@@ -67,6 +68,20 @@ public sealed class GenericModelApiTests
         item["EstimatedAmount"]!.GetValue<decimal>().Should().Be(10m);
         data["Claimant"]!["$type"]!.GetValue<string>().Should().Be("PERSON");
         data["Notes"]!.AsArray().Should().BeEmpty();
+    }
+
+    [Fact]
+    public void ASnapshotResponse_CarriesTheDataInline()
+    {
+        var overlay = KVOverlay.Create(Claims.Definition.NewSnapshot(), "tester");
+        Claims.BindNew(overlay).Patch(KVPatchOperation.Set("/ClaimNumber", "C-1"));
+        var response = new AggregateSnapshotResponse(
+            Guid.NewGuid(), "claims", null, new AggregateData(overlay, Claims.Definition), new Dictionary<string, object?>(StringComparer.Ordinal), [], null, null, 1);
+
+        var json = JsonSerializer.SerializeToNode(response, JsonSerializerOptions.Web)!;
+
+        json["data"]!["ClaimNumber"]!.GetValue<string>().Should().Be("C-1", "property names of the data are the model's keys, not camel-cased");
+        json["schemaVersion"]!.GetValue<int>().Should().Be(1);
     }
 
     [Theory]

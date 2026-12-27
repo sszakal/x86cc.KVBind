@@ -47,7 +47,7 @@ public sealed class LargeFormTests
         var snapshot = overlay.Snapshot.Clone();
         snapshot.Apply(root.CreateCommit(DateTimeOffset.UtcNow));
 
-        var data = AggregateDataProjector.Project(KVOverlay.Create(snapshot, "reader"), model.Definition);
+        var data = new AggregateData(KVOverlay.Create(snapshot, "reader"), model.Definition).ToJsonObject();
         data["LineCount"]!.GetValue<int>().Should().Be(50);
         data["LinesTotal"]!.GetValue<decimal>().Should().Be(Enumerable.Range(1, 50).Sum(i => i * 10m));
         data["S001"]!.AsObject().Count.Should().Be(25);

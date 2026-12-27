@@ -24,10 +24,10 @@ public sealed class DeepFormApiTests(SampleApiFixture fixture)
 
         var snapshot = (await fixture.Service().GetSnapshotAsync(this.Deep, id, default))!;
 
-        snapshot.Data["TotalCost"]!.GetValue<decimal>().Should().Be(DeepFormFiller.ExpectedTotal(Shape));
+        snapshot.Data.ToJsonObject()["TotalCost"]!.GetValue<decimal>().Should().Be(DeepFormFiller.ExpectedTotal(Shape));
         snapshot.Computed["Components"].Should().Be(Shape.Components);
         snapshot.Computed["Depth"].Should().Be(4);
-        var leaf = snapshot.Data["Components"]![0]!["Detail"]!["Components"]![0]!["Detail"]!["Components"]![0]!["Detail"]!["Components"]![0]!;
+        var leaf = snapshot.Data.ToJsonObject()["Components"]![0]!["Detail"]!["Components"]![0]!["Detail"]!["Components"]![0]!["Detail"]!["Components"]![0]!;
         leaf["$id"]!.GetValue<string>().Should().Be("c1-1-1-1");
         leaf["Detail"]!["Price"]!.GetValue<decimal>().Should().Be(10m);
     }
@@ -45,7 +45,7 @@ public sealed class DeepFormApiTests(SampleApiFixture fixture)
                                                  && Equals(row.NewValue, "Electrical"));
         response.Changes.Should().Contain(row => row.Path == "Total Cost");
         response.Changes.Count(row => row.Path.EndsWith("/Subtotal", StringComparison.Ordinal)).Should().Be(4, "the purchased part and the three assemblies above it");
-        response.Data["TotalCost"]!.GetValue<decimal>().Should().Be(DeepFormFiller.ExpectedTotal(Shape) + 100m);
+        response.Data.ToJsonObject()["TotalCost"]!.GetValue<decimal>().Should().Be(DeepFormFiller.ExpectedTotal(Shape) + 100m);
     }
 
     [Fact]
@@ -65,7 +65,7 @@ public sealed class DeepFormApiTests(SampleApiFixture fixture)
         await fixture.Service().FinishRebaseAsync(this.Deep, id, bob, default);
         await this.CommitAsync(id, bob, "bob");
 
-        var data = (await fixture.Service().GetSnapshotAsync(this.Deep, id, default))!.Data;
+        var data = (await fixture.Service().GetSnapshotAsync(this.Deep, id, default))!.Data.ToJsonObject();
         data["TotalCost"]!.GetValue<decimal>().Should().Be(DeepFormFiller.ExpectedTotal(Shape) + 10m + 30m);
     }
 

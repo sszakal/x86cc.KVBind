@@ -27,10 +27,10 @@ public sealed class DraftMigrationScenarioTests(SampleApiFixture fixture)
 
         draft.IsStale.Should().BeFalse();
         draft.BaseCommitId.Should().Be(draft.LatestCommitId);
-        draft.Data["Basics"]!["ApplicantName"]!.GetValue<string>().Should().Be("Alice Holdings", "A's commit wins the conflict");
-        draft.Data["Insured"]!["$type"]!.GetValue<string>().Should().Be("PERSON");
-        draft.Data["Insured"]!["FullName"]!.GetValue<string>().Should().Be("Pat Bob", "B's edit arrives in the new layout");
-        draft.Data.ContainsKey("LegacyScore").Should().BeFalse();
+        draft.Data.ToJsonObject()["Basics"]!["ApplicantName"]!.GetValue<string>().Should().Be("Alice Holdings", "A's commit wins the conflict");
+        draft.Data.ToJsonObject()["Insured"]!["$type"]!.GetValue<string>().Should().Be("PERSON");
+        draft.Data.ToJsonObject()["Insured"]!["FullName"]!.GetValue<string>().Should().Be("Pat Bob", "B's edit arrives in the new layout");
+        draft.Data.ToJsonObject().ContainsKey("LegacyScore").Should().BeFalse();
 
         draft.MigrationNotices.Select(notice => (notice.Kind, notice.Path)).Should().BeEquivalentTo(new[]
         {
@@ -43,7 +43,7 @@ public sealed class DraftMigrationScenarioTests(SampleApiFixture fixture)
 
         var reloaded = (await fixture.Service().GetDraftAsync(this.Underwriting, id, bob, default))!;
         reloaded.MigrationNotices.Should().HaveCount(2, "the notices are stored with the draft");
-        reloaded.Data["Insured"]!["FullName"]!.GetValue<string>().Should().Be("Pat Bob", "migrating again finds the draft current");
+        reloaded.Data.ToJsonObject()["Insured"]!["FullName"]!.GetValue<string>().Should().Be("Pat Bob", "migrating again finds the draft current");
     }
 
     [Fact]
@@ -56,8 +56,8 @@ public sealed class DraftMigrationScenarioTests(SampleApiFixture fixture)
         result!.Commit.Should().NotBeNull();
         var snapshot = result.Commit.Snapshot;
         snapshot.SchemaVersion.Should().Be(UnderwritingDefinitionBuilder.SchemaVersion);
-        snapshot.Data["Insured"]!["FullName"]!.GetValue<string>().Should().Be("Pat Bob");
-        snapshot.Data["Basics"]!["ApplicantName"]!.GetValue<string>().Should().Be("Alice Holdings");
+        snapshot.Data.ToJsonObject()["Insured"]!["FullName"]!.GetValue<string>().Should().Be("Pat Bob");
+        snapshot.Data.ToJsonObject()["Basics"]!["ApplicantName"]!.GetValue<string>().Should().Be("Alice Holdings");
     }
 
     [Fact]
@@ -86,11 +86,11 @@ public sealed class DraftMigrationScenarioTests(SampleApiFixture fixture)
         var draft = (await fixture.Service().GetDraftAsync(this.Underwriting, id, bob, default))!;
 
         draft.IsStale.Should().BeFalse();
-        var values = draft.Data["Locations"]!.AsArray()
+        var values = draft.Data.ToJsonObject()["Locations"]!.AsArray()
             .ToDictionary(location => location!["$id"]!.GetValue<string>(), location => location!["Value"]!.GetValue<decimal>(), StringComparer.Ordinal);
         values.Should().BeEquivalentTo(new Dictionary<string, decimal>(StringComparer.Ordinal) { ["a"] = 300, ["b"] = 50 });
-        draft.Data["TotalInsuredValue"]!.GetValue<decimal>().Should().Be(350, "recomputed over both users' locations");
-        draft.Data["LocationCount"]!.GetValue<int>().Should().Be(2);
+        draft.Data.ToJsonObject()["TotalInsuredValue"]!.GetValue<decimal>().Should().Be(350, "recomputed over both users' locations");
+        draft.Data.ToJsonObject()["LocationCount"]!.GetValue<int>().Should().Be(2);
         draft.MigrationNotices.Should().BeEmpty("only derived values conflicted");
     }
 
@@ -110,7 +110,7 @@ public sealed class DraftMigrationScenarioTests(SampleApiFixture fixture)
 
         var draft = (await fixture.Service().GetDraftAsync(this.Underwriting, id, bob, default))!;
 
-        draft.Data["Locations"]!.AsArray().Select(location => location!["$id"]!.GetValue<string>()).Should().Equal("a", "b", "c");
+        draft.Data.ToJsonObject()["Locations"]!.AsArray().Select(location => location!["$id"]!.GetValue<string>()).Should().Equal("a", "b", "c");
         var notice = draft.MigrationNotices.Should().ContainSingle().Subject;
         notice.Kind.Should().Be("Reordered");
         notice.Path.Should().Be("Locations");
@@ -137,8 +137,8 @@ public sealed class DraftMigrationScenarioTests(SampleApiFixture fixture)
 
         draft.IsStale.Should().BeFalse();
         draft.BaseCommitId.Should().NotBe(baseCommit!.Value, "the draft sits on the migration commit now");
-        draft.Data["Basics"]!["YearsInBusiness"]!.GetValue<int>().Should().Be(7);
-        draft.Data["Program"]!["ProgramName"]!.GetValue<string>().Should().Be("Contractors 2027");
+        draft.Data.ToJsonObject()["Basics"]!["YearsInBusiness"]!.GetValue<int>().Should().Be(7);
+        draft.Data.ToJsonObject()["Program"]!["ProgramName"]!.GetValue<string>().Should().Be("Contractors 2027");
         draft.InheritedPaths.Should().Contain("Program");
         draft.MigrationNotices.Should().BeEmpty();
 

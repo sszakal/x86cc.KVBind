@@ -21,8 +21,9 @@ public abstract partial class KVNode : KVNodeBase
 
     internal override string GetCanonicalPath() => this.Model?.DataPath ?? string.Empty;
 
-    internal KVChangeDeltaGroup ComputeDeltas(string nodePath, bool isCollectionItem)
-        => KVDeltaComputer.Compute(this, nodePath, isCollectionItem);
+    // changed limits the walk to what the draft touched; null walks everything, with the same result.
+    internal KVChangeDeltaGroup ComputeDeltas(string nodePath, bool isCollectionItem, KVChangedPaths? changed)
+        => KVDeltaComputer.Compute(this, nodePath, isCollectionItem, changed);
 
     internal void EmitChange(string canonicalPath, object? oldValue, object? newValue, KVChangeKind kind = KVChangeKind.Value)
         => KVChangeReactionRuntime.Emit(this, canonicalPath, oldValue, newValue, kind);

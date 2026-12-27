@@ -98,7 +98,6 @@ public static class MemoryRun
             bind.Patch(edits);
             return bind;
         });
-        var projected = Retained(() => AggregateDataProjector.Project(KVOverlay.Create(committed, "alice"), model.Definition));
 
         return new Row(
             form,
@@ -108,7 +107,6 @@ public static class MemoryRun
             bound - loaded,
             walked - loaded,
             withDraft - bound,
-            projected,
             snapshotJson.Length,
             draftJson.Length,
             draftWithBaseJson.Length);
@@ -157,11 +155,11 @@ public static class MemoryRun
         b.AppendLine();
         b.AppendLine("## In memory (KB retained)");
         b.AppendLine();
-        b.AppendLine("| Form | field values | stored keys | loaded snapshot | + bound root | + every node visited | + after patching 100 fields | JSON tree for the client | bytes per field value (loaded) |");
-        b.AppendLine("|---|---:|---:|---:|---:|---:|---:|---:|---:|");
+        b.AppendLine("| Form | field values | stored keys | loaded snapshot | + bound root | + every node visited | + after patching 100 fields | bytes per field value (loaded) |");
+        b.AppendLine("|---|---:|---:|---:|---:|---:|---:|---:|");
         foreach (var r in rows)
         {
-            b.AppendLine(inv, $"| {r.Form} | {r.FieldValues} | {r.Keys} | {Kb(r.Loaded)} | {Kb(r.Bound)} | {Kb(r.Walked)} | {Kb(r.Draft)} | {Kb(r.Projected)} | {r.Loaded / Math.Max(1, r.FieldValues)} |");
+            b.AppendLine(inv, $"| {r.Form} | {r.FieldValues} | {r.Keys} | {Kb(r.Loaded)} | {Kb(r.Bound)} | {Kb(r.Walked)} | {Kb(r.Draft)} | {r.Loaded / Math.Max(1, r.FieldValues)} |");
         }
 
         b.AppendLine();
@@ -187,7 +185,6 @@ public static class MemoryRun
         long Bound,
         long Walked,
         long Draft,
-        long Projected,
         long SnapshotJson,
         long DraftJson,
         long DraftWithBaseJson);

@@ -48,7 +48,7 @@ public sealed class DraftBaseStorageTests(SampleApiFixture fixture)
         (await this.KeptBasesAsync(id)).Should().Equal(baseCommit);
         var stale = await fixture.Service().GetDraftAsync(this.Deep, id, bob, default);
         stale!.IsStale.Should().BeTrue();
-        stale.Data["Title"]!.GetValue<string>().Should().Be("Bob's");
+        stale.Data.ToJsonObject()["Title"]!.GetValue<string>().Should().Be("Bob's");
         (await this.PatchAsync(id, bob, "Bob's, again")).Changes.Should().ContainSingle(row => Equals(row.OldValue, "Base"));
 
         var rebase = await fixture.Service().BeginRebaseAsync(this.Deep, id, bob, default);
@@ -57,7 +57,7 @@ public sealed class DraftBaseStorageTests(SampleApiFixture fixture)
         await fixture.Service().FinishRebaseAsync(this.Deep, id, bob, default);
         await this.CommitAsync(id, bob, "bob");
 
-        (await fixture.Service().GetSnapshotAsync(this.Deep, id, default))!.Data["Title"]!.GetValue<string>().Should().Be("Bob's, again");
+        (await fixture.Service().GetSnapshotAsync(this.Deep, id, default))!.Data.ToJsonObject()["Title"]!.GetValue<string>().Should().Be("Bob's, again");
         (await this.KeptBasesAsync(id)).Should().NotContain(baseCommit, "no draft refers to it any more");
     }
 
@@ -97,12 +97,12 @@ public sealed class DraftBaseStorageTests(SampleApiFixture fixture)
         await this.CommitAsync(id, other, "bob");
 
         var loaded = await fixture.Service().GetDraftAsync(this.Deep, id, draft, default);
-        loaded!.Data["Title"]!.GetValue<string>().Should().Be("Mine");
+        loaded!.Data.ToJsonObject()["Title"]!.GetValue<string>().Should().Be("Mine");
         loaded.IsStale.Should().BeTrue();
 
         await this.PatchAsync(id, draft, "Mine, again");
         (await this.LoadDraftAsync(draft)).Snapshot.Should().BeNull();
-        (await fixture.Service().GetDraftAsync(this.Deep, id, draft, default))!.Data["Title"]!.GetValue<string>().Should().Be("Mine, again");
+        (await fixture.Service().GetDraftAsync(this.Deep, id, draft, default))!.Data.ToJsonObject()["Title"]!.GetValue<string>().Should().Be("Mine, again");
     }
 
     private async Task<Guid> CreateAsync() =>

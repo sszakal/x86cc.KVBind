@@ -223,7 +223,7 @@ public abstract class KVRootNode : KVNode
 
     public KVDraftChanges GetAllChanges()
     {
-        var deltas = this.ComputeDeltas(string.Empty, isCollectionItem: false).Flatten();
+        var deltas = this.ComputeDeltas(string.Empty, isCollectionItem: false, new KVChangedPaths(this.Model.Overlay)).Flatten();
         return new KVDraftChanges(deltas);
     }
 

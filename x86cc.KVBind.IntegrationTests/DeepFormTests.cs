@@ -128,7 +128,7 @@ public sealed class DeepFormTests
         var snapshot = overlay.Snapshot.Clone();
         snapshot.Apply(root.CreateCommit(DateTimeOffset.UtcNow));
 
-        var data = AggregateDataProjector.Project(KVOverlay.Create(snapshot, "reader"), Model.Definition);
+        var data = new AggregateData(KVOverlay.Create(snapshot, "reader"), Model.Definition).ToJsonObject();
 
         var level = data["Components"]!.AsArray()[0]!;
         for (var i = 1; i < 4; i++)

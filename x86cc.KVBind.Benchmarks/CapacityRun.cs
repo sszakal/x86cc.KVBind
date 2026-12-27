@@ -85,13 +85,13 @@ public static class CapacityRun
         var distinctSegments = Load().Data.Keys.SelectMany(key => key.Split('/')).Distinct(StringComparer.Ordinal).ToList();
         var segmentBytes = distinctSegments.Sum(segment => StringBytes(segment.Length));
 
-        // One request as the sample serves a draft edit: load, bind, patch one field, build the JSON
-        // response, serialize it; everything it allocates, kept or not.
+        // One request as the sample serves a draft edit: load, bind, patch one field, write the JSON
+        // response; everything it allocates, kept or not.
         var allocated = Allocated(() =>
         {
             var request = model.Bind(KVOverlay.Create(Load(), "alice"), null);
             request.Patch(edit);
-            var data = AggregateDataProjector.Project(request.Model.Overlay, model.Definition);
+            var data = new AggregateData(request.Model.Overlay, model.Definition);
             return JsonSerializer.SerializeToUtf8Bytes(data, ResponseJson).Length;
         });
 
@@ -136,7 +136,7 @@ public static class CapacityRun
         var b = new StringBuilder();
         b.AppendLine("# KVBind — memory for capacity planning");
         b.AppendLine();
-        b.AppendLine(inv, $"{DateTimeOffset.Now:yyyy-MM-dd HH:mm}, .NET {Environment.Version}. Held = retained while one request holds the aggregate (loaded from its stored JSON, bound, every node visited), averaged over {Copies}. Per request = everything one draft edit allocates (load, bind, patch one field, build and serialize the JSON response), averaged over {Requests}.");
+        b.AppendLine(inv, $"{DateTimeOffset.Now:yyyy-MM-dd HH:mm}, .NET {Environment.Version}. Held = retained while one request holds the aggregate (loaded from its stored JSON, bound, every node visited), averaged over {Copies}. Per request = everything one draft edit allocates (load, bind, patch one field, write the JSON response), averaged over {Requests}.");
         b.AppendLine();
         b.AppendLine("| Form | stored keys | stored JSON | held in memory | of which path strings | distinct path segments (if shared) | allocated per request | 100 held | 1,000 held |");
         b.AppendLine("|---|---:|---:|---:|---:|---:|---:|---:|---:|");

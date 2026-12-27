@@ -1,3 +1,4 @@
+using System.Text.Json;
 using BenchmarkDotNet.Attributes;
 using x86cc.KVBind.Core;
 using x86cc.KVBind.Core.Migrations;
@@ -90,7 +91,7 @@ public abstract class DeepFormStages
     public KVRootNode Bind() => this.model.Bind(KVOverlay.Create(this.committed.Clone(), "alice"), null);
 
     [Benchmark(Description = "project the whole tree to JSON")]
-    public int ProjectAll() => AggregateDataProjector.Project(KVOverlay.Create(this.committed, "alice"), this.model.Definition).Count;
+    public int ProjectAll() => JsonSerializer.SerializeToUtf8Bytes(new AggregateData(KVOverlay.Create(this.committed, "alice"), this.model.Definition)).Length;
 
     [Benchmark(Description = "build the tree from empty (ADD / INIT / SET)")]
     public KVRootNode BuildTree()

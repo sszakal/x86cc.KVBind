@@ -32,7 +32,7 @@ public abstract class KVCollectionNodeBase : KVNodeBase, IKVCollectionNode
 
     public abstract bool MoveById(string itemId, int toIndex);
 
-    internal abstract KVChangeDeltaGroup ComputeDeltas(string collectionPath);
+    internal abstract KVChangeDeltaGroup ComputeDeltas(string collectionPath, KVChangedPaths? changed);
 
     protected abstract KVNode? GetByIdCore(string itemId);
 
@@ -184,7 +184,7 @@ public class KVCollectionNode<TItem> : KVCollectionNodeBase, IEnumerable<TItem>
 
     internal override string GetCanonicalPath() => this.Model?.DataPath ?? string.Empty;
 
-    internal override KVChangeDeltaGroup ComputeDeltas(string collectionPath)
+    internal override KVChangeDeltaGroup ComputeDeltas(string collectionPath, KVChangedPaths? changed)
     {
         var deltas = new List<KVChangeDelta>();
         var children = new List<KVChangeDeltaGroup>();
@@ -204,8 +204,9 @@ public class KVCollectionNode<TItem> : KVCollectionNodeBase, IEnumerable<TItem>
         foreach (var (itemId, itemNode) in this.items)
         {
             var itemPath = KVPath.Combine(collectionPath, itemId);
+            if (changed?.Reaches(itemPath) == false) continue;
             var isNew = !snapSet.Contains(itemId);
-            var itemDeltas = itemNode.ComputeDeltas(itemPath, isCollectionItem: isNew);
+            var itemDeltas = itemNode.ComputeDeltas(itemPath, isCollectionItem: isNew, changed);
             if (itemDeltas.Deltas.Count > 0 || itemDeltas.Children.Count > 0)
                 children.Add(itemDeltas);
         }
