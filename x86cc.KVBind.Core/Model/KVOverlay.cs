@@ -290,10 +290,7 @@ public sealed class KVOverlay
         if (missingCommits.Count == 0)
             return KVRebaseOutcome.AlreadyCurrent;
 
-        // Deleting something the base never had (an item this draft added itself) leaves nothing to delete, but
-        // would hide what upstream put at the same path.
-        foreach (var path in this.Changes.Where(change => change.Value == KVValue.Tombstone && !this.Snapshot.ContainsPathOrDescendant(change.Key)).Select(change => change.Key).ToList())
-            this.Changes.Remove(path);
+        this.DropDeletionsOfNothing();
 
         var theirs = FromCommits(this.Snapshot, missingCommits);
         var result = KVMerge.Merge(this.Snapshot, theirs.Changes, this.Changes);
@@ -345,6 +342,7 @@ public sealed class KVOverlay
         this.RebaseTarget = null;
         this.Conflicts = [];
         this.IsRebasing = false;
+        this.DropDeletionsOfNothing();
         this.DropUnchangedItemLists();
         return new KVRebaseResult(incoming);
     }
@@ -515,6 +513,14 @@ public sealed class KVOverlay
                     this.Changes.Remove(key);
             }
         }
+    }
+
+    // Deleting something the base does not have (an item this draft added itself, or one that upstream deleted too)
+    // is no change, and in a rebase it would hide what upstream put at the same path.
+    private void DropDeletionsOfNothing()
+    {
+        foreach (var path in this.Changes.Where(change => change.Value == KVValue.Tombstone && !this.Snapshot.ContainsPathOrDescendant(change.Key)).Select(change => change.Key).ToList())
+            this.Changes.Remove(path);
     }
 
     // The merge writes a collection's merged $items into a draft that touched the list. Where it came out as the

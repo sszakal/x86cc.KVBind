@@ -1164,7 +1164,6 @@ public class RebaseTests
             Data:
               Col/$items: ["a"]
             Draft:
-              Col/b: (deleted)
             """);
     }
 
@@ -1368,7 +1367,38 @@ public class RebaseTests
             Data:
               Col/$items: ["a"]
             Draft:
-              Col/x: (deleted)
+            """);
+    }
+
+    // Both deleted item x, and later someone adds an item with that id again. The deletion was done with when the
+    // first rebase finished, so the new item is an ordinary incoming one.
+    [Fact]
+    public void Rebase_AfterBothDeletedAnItem_ShowsAnItemAddedLaterWithTheSameId()
+    {
+        var v1 = SnapshotV(("Col/$items", Items("a", "x")), ("Col/x/Name", "old"));
+        var overlay = KVOverlay.Create(v1.Clone(), "editor");
+        overlay.Set("Col/$items", Items("a"));
+        overlay.Remove("Col/x");
+        Rebase(overlay, SnapshotV(("Col/$items", Items("a"))));
+        overlay.FinishRebase();
+
+        var v3 = SnapshotV(("Col/$items", Items("a", "x")), ("Col/x/Name", "new"));
+
+        InlineSnapshot.Validate(RebaseText.Review(Rebase(overlay, v3), overlay), """
+            CanAutomerge
+            Col/x: IncomingItem (incoming, Theirs)
+              base:   (none)
+              theirs: true
+              mine:   (none)
+            """);
+
+        overlay.FinishRebase();
+
+        InlineSnapshot.Validate(RebaseText.Result(overlay), """
+            Data:
+              Col/$items: ["a","x"]
+              Col/x/Name: "new"
+            Draft:
             """);
     }
 
@@ -1388,7 +1418,6 @@ public class RebaseTests
         InlineSnapshot.Validate(RebaseText.Result(overlay), """
             Data:
             Draft:
-              Claimant: (deleted)
             """);
     }
 
@@ -1433,7 +1462,6 @@ public class RebaseTests
             Data:
               Title: "B"
             Draft:
-              Claimant: (deleted)
             """);
     }
 
