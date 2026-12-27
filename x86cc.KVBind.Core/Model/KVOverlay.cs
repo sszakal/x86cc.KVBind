@@ -345,6 +345,7 @@ public sealed class KVOverlay
         this.RebaseTarget = null;
         this.Conflicts = [];
         this.IsRebasing = false;
+        this.DropUnchangedItemLists();
         return new KVRebaseResult(incoming);
     }
 
@@ -514,6 +515,38 @@ public sealed class KVOverlay
                     this.Changes.Remove(key);
             }
         }
+    }
+
+    // The merge writes a collection's merged $items into a draft that touched the list. Where it came out as the
+    // new base's, it is no change, and the draft would look edited for nothing. In an object the draft deleted
+    // or gave a type, the list stays: there the draft states the whole object.
+    private void DropUnchangedItemLists()
+    {
+        foreach (var path in this.Changes.Keys.Where(path => path.EndsWith("/$items", StringComparison.Ordinal)).ToList())
+        {
+            if (this.Changes[path] is { } list && list != KVValue.Tombstone
+                && this.Snapshot.TryGet(path, out var baseList)
+                && KVMerge.ExtractItemIds(list).SequenceEqual(KVMerge.ExtractItemIds(baseList), StringComparer.Ordinal)
+                && !this.IsInReplacedObject(path))
+            {
+                this.Changes.Remove(path);
+            }
+        }
+    }
+
+    private bool IsInReplacedObject(string path)
+    {
+        for (var slash = path.LastIndexOf('/'); slash > 0; slash = path.LastIndexOf('/', slash - 1))
+        {
+            var parent = path[..slash];
+            if (this.Changes.ContainsKey(KVPath.Combine(parent, "$type"))
+                || (this.Changes.TryGetValue(parent, out var value) && value == KVValue.Tombstone))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private void ApplyResolution(KVConflict conflict)

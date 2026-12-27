@@ -884,15 +884,42 @@ public class RebaseTests
         overlay.FinishRebase();
 
         // The fixed entry applies nothing to the collection's items: the draft's edit of a stays.
-        // A draft that touched the list keeps the merged one, even where it equals the new base's.
+        // The merged list equals the new base's, so the draft does not hold it as a change.
         InlineSnapshot.Validate(RebaseText.Result(overlay), """
             Data:
               Col/$items: ["a","b","c","d"]
               Col/a/Name: "A, mine"
               Col/d/Name: "D"
             Draft:
-              Col/$items: ["a","b","c","d"]
               Col/a/Name: "A, mine"
+            """);
+    }
+
+    // Both switched the node's type, each to another one, and have the same list of orders. The draft states the
+    // whole object of its type, so the list stays in it although the new base holds the same one.
+    [Fact]
+    public void FinishRebase_KeepsAnUnchangedItemList_InAnObjectTheDraftReplaced()
+    {
+        var v1 = SnapshotV(("Contact/$type", "PERSON"));
+        var overlay = KVOverlay.Create(v1.Clone(), "editor");
+        overlay.Set("Contact/$type", "COMPANY");
+        overlay.Set("Contact/Orders/$items", Items("o1"));
+        overlay.Set("Contact/Orders/o1/Sku", "mine");
+        var v2 = SnapshotV(("Contact/$type", "AGENCY"), ("Contact/Orders/$items", Items("o1")), ("Contact/Orders/o1/Sku", "theirs"));
+
+        Rebase(overlay, v2);
+        overlay.ResolveConflict("Contact", KVConflictResolution.Ours);
+        overlay.FinishRebase();
+
+        InlineSnapshot.Validate(RebaseText.Result(overlay), """
+            Data:
+              Contact/$type: "COMPANY"
+              Contact/Orders/$items: ["o1"]
+              Contact/Orders/o1/Sku: "mine"
+            Draft:
+              Contact/$type: "COMPANY"
+              Contact/Orders/$items: ["o1"]
+              Contact/Orders/o1/Sku: "mine"
             """);
     }
 
