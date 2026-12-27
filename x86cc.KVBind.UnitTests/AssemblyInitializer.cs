@@ -15,7 +15,7 @@ internal static class AssemblyInitializer
             SnapshotUpdateStrategy = SnapshotUpdateStrategy.Default,
 
             MergeTools = [MergeTool.BeyondCompare],
-            SnapshotSerializer = new HumanReadableSnapshotSerializer(settings =>
+            SnapshotSerializer = new SnapshotTextSerializer(new HumanReadableSnapshotSerializer(settings =>
             {
                 settings.IncludeFields = false;
                 settings.ShowInvisibleCharactersInValues = true;
@@ -43,7 +43,7 @@ internal static class AssemblyInitializer
                             or nameof(KVCollectionNode<>.Model)
                             or nameof(KVCollectionNode<>.Definition),
                     new HumanReadableIgnoreAttribute());
-            })
+            }))
         };
     }
 }
