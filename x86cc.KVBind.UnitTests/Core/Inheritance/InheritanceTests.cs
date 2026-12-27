@@ -340,6 +340,75 @@ public class InheritanceTests
         mt!.Value.Should().Be("Net 30"); // inherited survives
     }
 
+    // A child's whole life at random: whatever it does, inherited members follow the parent and never enter its
+    // data; once detached it owns a copy that later parent changes, commits and rebases leave alone.
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    [InlineData(3)]
+    [InlineData(4)]
+    [InlineData(5)]
+    [InlineData(6)]
+    [InlineData(7)]
+    [InlineData(8)]
+    public void A_child_never_holds_inherited_data_until_it_is_detached(int seed)
+    {
+        var random = new Random(seed);
+        var definition = BuildDefinition();
+        var parent = ParentSnapshot();
+        var marked = KVOverlay.Create(new KVSnapshot(), "child");
+        marked.MarkAsChild();
+        var snapshot = new KVSnapshot();
+        snapshot.Apply(marked.ToCommit(DateTimeOffset.UtcNow));
+
+        for (var step = 0; step < 40; step++)
+        {
+            var overlay = KVOverlay.Create(DraftScenarios.Stored(snapshot), "child");
+            var child = KVRootNode.Create<Contract>(overlay, definition, parent);
+            child.Patch(random.Next(3) switch
+            {
+                0 => KVPatchOperation.Set("/Reference", $"R{step}"),
+                1 => KVPatchOperation.Set("/Status", $"S{step}"),
+                _ => KVPatchOperation.Unset("/Reference"),
+            });
+            foreach (var forbidden in new[]
+                     {
+                         KVPatchOperation.Set("/Header/Region", "US"), KVPatchOperation.Remove("/Parties/pa"), KVPatchOperation.Drop("/Signatory"),
+                         KVPatchOperation.Init("/Signatory", "COMPANY"), KVPatchOperation.Reset("/Parties/pa"), KVPatchOperation.Add("/Parties", new KVAddPatchPayload("new")),
+                     })
+            {
+                child.Invoking(c => c.Patch(forbidden)).Should().Throw<InvalidOperationException>();
+            }
+
+            overlay.Changes.Keys.Should().NotContain(path => IsInheritedPath(path));
+            child.GetAllChanges().Changes.Should().NotContain(change => IsInheritedPath(change.Path));
+            snapshot.Apply(child.CreateCommit(DateTimeOffset.UtcNow));
+            snapshot.Data.Keys.Should().NotContain(path => IsInheritedPath(path));
+            parent.Data["Header/Region"] = $"Region {step}";
+            KVRootNode.Create<Contract>(KVOverlay.Create(snapshot, "child"), definition, parent).Header.Region.Should().Be($"Region {step}");
+        }
+
+        var detaching = KVOverlay.Create(snapshot.Clone(), "child");
+        KVRootNode.Create<Contract>(detaching, definition, parent).Detach();
+        detaching = DraftScenarios.Reload(detaching);
+
+        // Someone else commits to the child meanwhile; the detached copy survives the rebase.
+        var upstream = KVOverlay.Create(snapshot.Clone(), "other");
+        upstream.Set("Status", "theirs");
+        var commit = upstream.ToCommit(DateTimeOffset.UtcNow);
+        snapshot.Apply(commit);
+        detaching.BeginRebase(snapshot.Clone(), [commit]).Should().Be(KVRebaseOutcome.CanAutomerge);
+        detaching.FinishRebase();
+        snapshot.Apply(detaching.ToCommit(DateTimeOffset.UtcNow));
+        parent.Data["Header/Region"] = "changed after";
+
+        var own = KVRootNode.Create<Contract>(KVOverlay.Create(snapshot, "child"), definition);
+        own.Header.Region.Should().Be("Region 39");
+        own.Parties.Single().Name.Should().Be("Acme");
+        own.Signatory!.Name.Should().Be("Jane");
+        own.Status.Should().Be("theirs");
+    }
+
     private static KVNodeDefinition BuildDefinition()
     {
         var builder = new KVBindBuilder<Contract>();

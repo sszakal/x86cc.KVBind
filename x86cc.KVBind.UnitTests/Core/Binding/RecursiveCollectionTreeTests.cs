@@ -55,6 +55,18 @@ public class RecursiveCollectionTreeTests
         ((TreeAssembly)root.Parts.GetById("p")!.Detail!).Parts.GetById("p-1")!.Detail.Should().BeNull();
     }
 
+    // One reaction triggers the next at every level; the guard against runaway reactions stops at 16.
+    [Fact]
+    public void Reactions_RollUpThroughSixteenLevels_AndFailClearlyBeyond()
+    {
+        var root = CreateRoot();
+        root.Patch(Branch(levels: 16, prefix: "p"));
+        root.Total.Should().Be(16m);
+
+        var deeper = CreateRoot();
+        deeper.Invoking(r => r.Patch(Branch(levels: 17, prefix: "p"))).Should().Throw<InvalidOperationException>().WithMessage("*chain exceeded 16 frames*");
+    }
+
     // RESET checks the definition for PatchReadOnly members; on a recursive definition that walk must end.
     [Fact]
     public void Reset_OnARecursiveDefinition_Terminates_AndResetsTheItem()

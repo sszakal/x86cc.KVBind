@@ -129,4 +129,4 @@ After a draft migration (`KVMigrator.RebaseDraft`), bind the draft and call `agr
 
 - Reaction execution state is scoped to the root aggregate, so separate edits start cleanly.
 - Writes made by reactions during a patch are part of that patch's [change set](/patching/operations#change-sets).
-- KVBind detects active reaction cycles such as `A -> B -> A` and keeps a maximum chain-length guard for runaway non-repeating chains.
+- KVBind detects active reaction cycles such as `A -> B -> A` and stops a chain of more than 16 reactions, to catch runaway non-repeating chains. A total that rolls up level by level through nested items uses one reaction per level, so it works down to 16 levels.
