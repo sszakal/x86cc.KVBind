@@ -1,18 +1,22 @@
 using System;
 using System.Collections.Concurrent;
-using System.Diagnostics.CodeAnalysis;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 
 namespace x86cc.KVBind.Core.Model;
 
+/// <summary>
+/// Stores a value with its type, so it reads back as the same type: <c>{"t":"s","v":"text"}</c>, where <c>t</c>
+/// is the type's code from <see cref="KVValueTypes"/>, or its full .NET name when it has none. A deleted path is
+/// <c>{"$tombstone":true}</c>.
+/// </summary>
 public sealed class KVValueJsonConverter : JsonConverter<KVValue>
 {
     // The most type names ValueReaders holds; beyond it, names are resolved uncached.
     private const int MaxValueReaders = 1024;
 
-    // Type names up to this length are looked up from the stack; longer ones take the tolerant path.
+    // Type names up to this length are looked up without creating a string.
     private const int StackTypeNameLength = 512;
 
     // Values are written with the caller's options, so an enum arrives as its name when the host serializes
@@ -30,52 +34,88 @@ public sealed class KVValueJsonConverter : JsonConverter<KVValue>
         RegexOptions.Compiled,
         TimeSpan.FromSeconds(1));
 
-    // Resolving an assembly-qualified name and building its reader are costly and every stored value carries a
-    // name; there are few distinct value types, so each name is resolved once. Only names that resolve are cached:
-    // a type whose assembly loads later still resolves then, and unknown names in incoming documents cannot
-    // grow the cache.
+    // Resolving a type name and building its reader are costly and every stored value carries a name; there are
+    // few distinct value types, so each name is resolved once. Only names that resolve are cached: a type whose
+    // assembly loads later still resolves then, and unknown names in incoming documents cannot grow the cache.
     private static readonly ConcurrentDictionary<string, IValueReader> ValueReaders = new(StringComparer.Ordinal);
+
+    // The full name written for each type without a code.
+    private static readonly ConcurrentDictionary<Type, string> FullNames = new();
 
     // Creates the KVValue of one value type. Reflection builds the reader once per type, not once per value.
     private interface IValueReader
     {
         KVValue Read(ref Utf8JsonReader reader);
 
-        KVValue Read(JsonElement element);
-
         KVValue Empty();
     }
 
+    // Loading a document reads thousands of values, so this allocates nothing but the value. The properties may
+    // come in any order: a value that precedes its type is skipped and read once the type is known.
     public override KVValue Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
     {
         if (reader.TokenType != JsonTokenType.StartObject)
             throw new JsonException($"KVValue must be a JSON object, got '{reader.TokenType}'.");
 
-        // Loading a document reads thousands of values, all written as {"$type":...,"value":...} (jsonb keeps
-        // that order), so that layout is read straight from the reader. Anything else (a tombstone, another
-        // property order or casing, an unknown type) is read again from the start by the tolerant path.
-        var start = reader;
-        if (TryReadOrdered(ref reader, out var value))
-            return value;
+        IValueReader? valueReader = null;
+        KVValue? value = null;
+        Utf8JsonReader skippedValue = default;
+        var hasSkippedValue = false;
+        var isTombstone = false;
 
-        reader = start;
-        return ReadObject(ref reader);
+        while (reader.Read() && reader.TokenType == JsonTokenType.PropertyName)
+        {
+            if (reader.ValueTextEquals("t"u8))
+            {
+                reader.Read();
+                valueReader = ReadType(ref reader);
+            }
+            else if (reader.ValueTextEquals("v"u8))
+            {
+                reader.Read();
+                if (valueReader is not null)
+                {
+                    value = valueReader.Read(ref reader);
+                }
+                else
+                {
+                    skippedValue = reader;
+                    hasSkippedValue = true;
+                    SkipValue(ref reader);
+                }
+            }
+            else
+            {
+                var isTombstoneMark = reader.ValueTextEquals("$tombstone"u8);
+                reader.Read();
+                isTombstone |= isTombstoneMark && reader.TokenType == JsonTokenType.True;
+                SkipValue(ref reader);
+            }
+        }
+
+        if (isTombstone)
+            return KVValue.Tombstone;
+
+        if (valueReader is null)
+            throw new JsonException("KVValue object must have a 't' or '$tombstone' property.");
+
+        return value ?? (hasSkippedValue ? valueReader.Read(ref skippedValue) : valueReader.Empty());
     }
 
     public override void Write(Utf8JsonWriter writer, KVValue value, JsonSerializerOptions options)
     {
+        writer.WriteStartObject();
         if (value == KVValue.Tombstone)
         {
-            writer.WriteStartObject();
-            writer.WriteBoolean("$tombstone", true);
+            writer.WriteBoolean("$tombstone"u8, true);
             writer.WriteEndObject();
             return;
         }
 
+        // The type goes first (and jsonb keeps "t" before "v"), so reading takes one pass.
         var valueType = GetValueType(value);
-        writer.WriteStartObject();
-        writer.WriteString("$type", ShortTypeName(valueType));
-        writer.WritePropertyName("value");
+        writer.WriteString("t"u8, KVValueTypes.CodeToWrite(valueType) ?? FullName(valueType));
+        writer.WritePropertyName("v"u8);
         if (value.Value is null)
             writer.WriteNullValue();
         else
@@ -86,22 +126,43 @@ public sealed class KVValueJsonConverter : JsonConverter<KVValue>
     // For tests: whether a type name is in the resolution cache.
     internal static bool IsCached(string typeName) => ValueReaders.ContainsKey(typeName);
 
-    private static string ShortTypeName(Type type) =>
-        VersionSuffix.Replace(type.AssemblyQualifiedName!, string.Empty);
+    // An assembly-qualified name as it is stored.
+    internal static string WithoutVersion(string assemblyQualifiedName) => VersionSuffix.Replace(assemblyQualifiedName, string.Empty);
 
-    private static IValueReader? ResolveReader(string typeName)
+    private static string FullName(Type type) =>
+        FullNames.GetOrAdd(type, static written => WithoutVersion(written.AssemblyQualifiedName!));
+
+    private static IValueReader ReadType(ref Utf8JsonReader reader)
+    {
+        if (reader.TokenType != JsonTokenType.String)
+            throw new JsonException($"The type of a KVValue must be a string, got '{reader.TokenType}'.");
+
+        if (reader.HasValueSequence || reader.ValueSpan.Length > StackTypeNameLength)
+            return ResolveReader(reader.GetString()!);
+
+        Span<char> buffer = stackalloc char[StackTypeNameLength];
+        ReadOnlySpan<char> typeName = buffer[..reader.CopyString(buffer)];
+        return ValueReaders.GetAlternateLookup<ReadOnlySpan<char>>().TryGetValue(typeName, out var cached)
+            ? cached
+            : ResolveReader(typeName.ToString());
+    }
+
+    private static IValueReader ResolveReader(string typeName)
     {
         if (ValueReaders.TryGetValue(typeName, out var cached))
         {
             return cached;
         }
 
-        if (Type.GetType(typeName, throwOnError: false) is not { } type)
+        var type = KVValueTypes.Find(typeName) ?? Type.GetType(typeName, throwOnError: false);
+        if (type is null)
         {
-            return null;
+            throw new JsonException(typeName.Contains(',', StringComparison.Ordinal)
+                ? $"Unable to resolve KV value type '{typeName}'. If the type was renamed or moved, register it with KVValueTypes.Register and this name as a former name."
+                : $"Unable to resolve KV value type code '{typeName}'. Register its type with KVValueTypes.Register before reading documents that use it.");
         }
 
-        var created = CreateReader(type);
+        var created = (IValueReader)Activator.CreateInstance(typeof(ValueReader<>).MakeGenericType(type))!;
         if (ValueReaders.Count < MaxValueReaders)
         {
             ValueReaders.TryAdd(typeName, created);
@@ -110,86 +171,12 @@ public sealed class KVValueJsonConverter : JsonConverter<KVValue>
         return created;
     }
 
-    private static IValueReader CreateReader(Type valueType) =>
-        (IValueReader)Activator.CreateInstance(typeof(ValueReader<>).MakeGenericType(valueType))!;
-
-    // Reads exactly {"$type":"<known type>","value":...} without allocating anything but the value. On false
-    // the reader is somewhere inside the object and the caller starts over.
-    private static bool TryReadOrdered(ref Utf8JsonReader reader, [NotNullWhen(true)] out KVValue? value)
+    // Skip() refuses a reader over a partly received stream; the serializer has buffered this whole object, so
+    // TrySkip always succeeds.
+    private static void SkipValue(ref Utf8JsonReader reader)
     {
-        value = null;
-        if (!ReadPropertyName(ref reader, "$type"u8)
-            || reader.TokenType != JsonTokenType.String
-            || reader.HasValueSequence
-            || reader.ValueSpan.Length > StackTypeNameLength)
-        {
-            return false;
-        }
-
-        Span<char> buffer = stackalloc char[StackTypeNameLength];
-        ReadOnlySpan<char> typeName = buffer[..reader.CopyString(buffer)];
-        if (!ValueReaders.GetAlternateLookup<ReadOnlySpan<char>>().TryGetValue(typeName, out var valueReader))
-        {
-            valueReader = typeName.IsWhiteSpace() ? null : ResolveReader(typeName.ToString());
-        }
-
-        if (valueReader is null || !ReadPropertyName(ref reader, "value"u8))
-        {
-            return false;
-        }
-
-        value = valueReader.Read(ref reader);
-        return reader.Read() && reader.TokenType == JsonTokenType.EndObject;
-    }
-
-    // Moves onto the value of the next property if that property has the given name.
-    private static bool ReadPropertyName(ref Utf8JsonReader reader, ReadOnlySpan<byte> name) =>
-        reader.Read()
-        && reader.TokenType == JsonTokenType.PropertyName
-        && reader.ValueTextEquals(name)
-        && reader.Read();
-
-    private static KVValue ReadObject(ref Utf8JsonReader reader)
-    {
-        using var document = JsonDocument.ParseValue(ref reader);
-        var root = document.RootElement;
-
-        if (TryGetProperty(root, "$tombstone", out var tombstoneElement) && tombstoneElement.ValueKind == JsonValueKind.True)
-            return KVValue.Tombstone;
-
-        if (TryGetProperty(root, "$type", out var typeElement))
-            return ReadTypedValue(root, typeElement);
-
-        throw new JsonException("KVValue object must have '$tombstone' or '$type' property.");
-    }
-
-    private static KVValue ReadTypedValue(JsonElement root, JsonElement typeElement)
-    {
-        var typeName = typeElement.ValueKind == JsonValueKind.String ? typeElement.GetString() : null;
-        var valueReader = !string.IsNullOrWhiteSpace(typeName)
-            ? ResolveReader(typeName)
-            : new ValueReader<object>();
-        if (valueReader is null)
-            throw new JsonException($"Unable to resolve KV value type '{typeName}'.");
-
-        return TryGetProperty(root, "value", out var valueElement)
-            ? valueReader.Read(valueElement)
-            : valueReader.Empty();
-    }
-
-    private static bool TryGetProperty(JsonElement element, string propertyName, out JsonElement value)
-    {
-        foreach (var property in element.EnumerateObject())
-        {
-            if (string.Equals(property.Name, propertyName, StringComparison.OrdinalIgnoreCase))
-            {
-                value = property.Value;
-                return true;
-            }
-        }
-
-        value = default;
-        return false;
+        if (!reader.TrySkip())
+            throw new JsonException("Incomplete KVValue object.");
     }
 
     private static Type GetValueType(KVValue value)
@@ -211,11 +198,6 @@ public sealed class KVValueJsonConverter : JsonConverter<KVValue>
             reader.TokenType == JsonTokenType.Null
                 ? this.Empty()
                 : new KVValue<T>(JsonSerializer.Deserialize<T>(ref reader, JsonOptions));
-
-        public KVValue Read(JsonElement element) =>
-            element.ValueKind == JsonValueKind.Null
-                ? this.Empty()
-                : new KVValue<T>(element.Deserialize<T>(JsonOptions));
 
         public KVValue Empty() => new KVValue<T>(default);
     }

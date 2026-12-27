@@ -21,7 +21,7 @@ A snapshot can always be rebuilt by applying its commit chain, oldest first, to 
 
 ## JSON format
 
-All KVBind data types serialize with `System.Text.Json` without extra configuration. Every value is written with its .NET type, so it reads back as the same type. A snapshot (abridged):
+All KVBind data types serialize with `System.Text.Json` without extra configuration. Every value is stored as its type (`t`) and its value (`v`), so it reads back as the same type. A snapshot (abridged):
 
 ```json
 {
@@ -29,10 +29,10 @@ All KVBind data types serialize with `System.Text.Json` without extra configurat
   "LastCommitTimestamp": "2026-01-01T00:00:00+00:00",
   "SchemaVersion": 3,
   "Data": {
-    "Title":                     { "$type": "System.String, System.Private.CoreLib",   "value": "Services Agreement" },
-    "LineItems/$items":          { "$type": "System.String[], System.Private.CoreLib", "value": ["shipping", "handling"] },
-    "LineItems/shipping/$type":  { "$type": "System.String, System.Private.CoreLib",   "value": "Line" },
-    "LineItems/shipping/Amount": { "$type": "System.Decimal, System.Private.CoreLib",  "value": 13 }
+    "Title":                     { "t": "s",   "v": "Services Agreement" },
+    "LineItems/$items":          { "t": "s[]", "v": ["shipping", "handling"] },
+    "LineItems/shipping/$type":  { "t": "s",   "v": "Line" },
+    "LineItems/shipping/Amount": { "t": "d",   "v": 13 }
   }
 }
 ```
@@ -43,9 +43,24 @@ A commit carries `CommitId`, `PreviousCommitId`, `User`, `Timestamp`, `Migration
 "LineItems/handling": { "$tombstone": true }
 ```
 
-- Type names are assembly-qualified without version, culture or public key token, so values survive package upgrades. Resolved names are cached.
+- `t` is a short [type code](#type-codes), or the full type name (`Namespace.Type, Assembly`, without a version, so values survive package upgrades) for a type without a code.
+- The order of `t` and `v` does not matter when reading.
 - Enums can be stored as names or numbers: values are written with your serializer options (for example Marten's `EnumStorage.AsString`) and both forms are read back.
 - Any document database, a JSON column or a blob store works. For a relational schema, store snapshots, commits and drafts as JSON documents rather than mapping paths to columns.
+
+### Type codes
+
+Strings, booleans, numbers, dates, times and GUIDs have built-in codes. Give your enums and other value types a code at startup, before any document is read:
+
+```csharp
+KVValueTypes.Register<ContractStatus>("ContractStatus");
+```
+
+- The code also covers `ContractStatus?`, `ContractStatus[]` and `List<ContractStatus>`.
+- Registering is optional: a type without a code is stored with its full name, which takes more space. Values stored that way still load after you register the type.
+- **A code is permanent.** Documents hold only the code: never give it to another type, and keep it registered as long as any document may use it. Reading an unknown code fails with an error that names it.
+- **Adding a code to an application that is already running:** instances that do not know the code yet cannot read documents that use it. Release `Register<ContractStatus>("ContractStatus", write: false)` first, which only reads the code, and remove `write: false` in the next release.
+- **Renaming or moving a type:** documents stored under its full name need the old name to load: `Register<ContractStatus>("ContractStatus", formerNames: ["Contracts.Old.Status, Contracts"])`.
 
 ## Loading and saving a draft
 
