@@ -96,6 +96,22 @@ switch (outcome)
 
 Collection order: when upstream left a collection's membership as it was, the draft's list (its additions, removals and order) stands. When both sides changed it, the merged list is framed by upstream's order, and a reorder in the draft is reported as an `Order` entry.
 
+### How an entry comes about
+
+The merge walks down the aggregate once. For every collection item and nested node it asks what each side did to it:
+
+| Draft ↓ / upstream → | Nothing | Edited | Added | Removed | Replaced (other type) |
+| --- | --- | --- | --- | --- | --- |
+| **Nothing** | – | go deeper | incoming | incoming | incoming |
+| **Edited** | – | go deeper | – | conflict | conflict |
+| **Added** | – | – | go deeper ¹ | – | – |
+| **Removed** | – | conflict | – | – | conflict |
+| **Replaced** | – | conflict | – | conflict | go deeper ¹ |
+
+¹ When both sides gave it the same type; with different types it is a conflict.
+
+"Go deeper" merges its fields and the objects in it, by the same table. Everything else is one entry for the whole object, so entries never overlap. An item removed and added again under the same id with the same type counts as edited.
+
 ### Resolutions
 
 | `KVConflictResolution` | For a conflict | For an incoming change |

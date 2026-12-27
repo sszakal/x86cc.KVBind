@@ -32,7 +32,7 @@ time per operation, with allocation in parentheses.
 | validate (100 changes) | 28.7 µs (55 KB) | 55.7 µs (86 KB) | 87.6 µs (125 KB) | 155 µs (203 KB) |
 | compute deltas (100 changes) | 16.4 µs (36 KB) | 17.6 µs (36 KB) | 17.4 µs (36 KB) | 18.1 µs (36 KB) |
 | commit (validate + build, 100 changes) | 30.1 µs (55 KB) | 56.0 µs (86 KB) | 88.6 µs (131 KB) | 154 µs (203 KB) |
-| rebase with 100 conflicts | 64.6 µs (161 KB) | 67.7 µs (161 KB) | 66.6 µs (161 KB) | 67.1 µs (161 KB) |
+| rebase with 100 conflicts | 47.1 µs (113 KB) | 50.3 µs (113 KB) | 49.4 µs (113 KB) | 49.2 µs (113 KB) |
 | write all fields as JSON (sample) | 41.1 µs (13 KB) | 78.8 µs (21 KB) | 117 µs (31 KB) | 195 µs (51 KB) |
 
 - Binding is cheap because it is lazy: values are read when accessed, and the snapshot is shared, not copied.
@@ -102,7 +102,7 @@ at every depth, so only the depth changes: 45 flat (1,084 values), 15 × 3 (1,06
 | validate (100 changes) | 56.0 µs (146 KB) | 59.2 µs (191 KB) | 56.6 µs (229 KB) | 62.2 µs (310 KB) |
 | compute deltas (100 changes) | 81.9 µs (184 KB) | 135 µs (275 KB) | 139 µs (331 KB) | 178 µs (428 KB) |
 | commit (validate + build, 100 changes) | 56.5 µs (146 KB) | 59.3 µs (191 KB) | 56.8 µs (229 KB) | 63.7 µs (310 KB) |
-| rebase with 100 conflicts | 106 µs (280 KB) | 143 µs (384 KB) | 150 µs (460 KB) | 164 µs (563 KB) |
+| rebase with 100 conflicts | 94.3 µs (206 KB) | 139 µs (283 KB) | 139 µs (307 KB) | 165 µs (376 KB) |
 
 - **Depth costs little.** Validating and committing take the same time at every depth, and binding gets cheaper,
   because only the top level is bound until something deeper is read.
@@ -159,14 +159,14 @@ conflicting edits and its own component, rebased over `Behind` commits of 3 edit
 
 | Behind by | begin rebase | begin + resolve + finish + recompute + commit | replay the commits onto the base |
 |---:|---:|---:|---:|
-| 1 | 7.4 µs (25 KB) | 328 µs (745 KB) | 0.4 µs (2 KB) |
-| 10 | 27.1 µs (73 KB) | 359 µs (795 KB) | 3.9 µs (10 KB) |
-| 100 | 345 µs (794 KB) | 732 µs (1.5 MB) | 77.1 µs (207 KB) |
-| 1,000 | 1.70 ms (3.8 MB) | 2.24 ms (4.5 MB) | 654 µs (2.0 MB) |
+| 1 | 4.1 µs (12 KB) | 329 µs (732 KB) | 0.4 µs (2 KB) |
+| 10 | 19.7 µs (45 KB) | 348 µs (767 KB) | 3.9 µs (10 KB) |
+| 100 | 308 µs (541 KB) | 712 µs (1.3 MB) | 76.8 µs (207 KB) |
+| 1,000 | 1.62 ms (3.1 MB) | 2.12 ms (3.8 MB) | 661 µs (2.0 MB) |
 
 Folding 1,000 commits (3,000 changes) into a rebase takes under 2 ms. This is the one place where the tree of path
 segments costs more than the flat dictionary it replaced: a commit's changes are read back as full paths, so folding
-and replaying long histories allocate more than before (3.8 MB and 2.0 MB for 1,000 commits).
+and replaying long histories allocate more than before (3.1 MB and 2.0 MB for 1,000 commits).
 
 ## 5. Memory
 
@@ -305,7 +305,7 @@ with allocation in parentheses.
 | validate (100 changes) | 63.8 µs (310 KB) | 577 µs (2.9 MB) | 1.21 ms (5.9 MB) |
 | compute deltas (100 changes) | 180 µs (428 KB) | 519 µs (1.2 MB) | 622 µs (1.5 MB) |
 | commit (validate + build, 100 changes) | 63.7 µs (310 KB) | 585 µs (2.9 MB) | 1.17 ms (5.9 MB) |
-| rebase with 100 conflicts | 162 µs (563 KB) | 363 µs (1.2 MB) | 420 µs (1.4 MB) |
+| rebase with 100 conflicts | 162 µs (376 KB) | 393 µs (924 KB) | 457 µs (1.1 MB) |
 
 - **Work on the whole aggregate is linear** in its size: building, writing the JSON and patching every field take about
   2× as long at 20,125 values as at 9,888.

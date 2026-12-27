@@ -241,6 +241,22 @@ public sealed class KVDictionary : IDictionary<string, KVValue>, IReadOnlyDictio
         return value is not null;
     }
 
+    // The names stored directly under a path (empty for the root): of values, and of the objects that hold more.
+    internal (List<string> Values, List<string> Objects) NamesIn(string path)
+    {
+        var values = new List<string>();
+        var objects = new List<string>();
+        if (this.FindNode(path) is { } node)
+        {
+            foreach (var entry in node.Values) values.Add(entry.Name);
+            foreach (var child in node.Children) objects.Add(child.Name);
+        }
+
+        return (values, objects);
+    }
+
+    internal bool HasTombstone(string path) => this.tombstones > 0 && this.TryGetValue(path, out var value) && value == KVValue.Tombstone;
+
     // Whether the path or one of its ancestors holds a tombstone.
     internal bool IsDeleted(ReadOnlySpan<char> path)
     {
