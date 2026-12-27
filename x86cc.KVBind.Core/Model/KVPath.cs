@@ -31,19 +31,11 @@ internal static class KVPath
         return basePath + "/" + segment;
     }
 
-    public static bool IsSameOrDescendant(string path, string ancestorPath)
-    {
-        if (string.IsNullOrWhiteSpace(ancestorPath))
-        {
-            return true;
-        }
+    // Scans call this once per stored key, so it must not allocate (building "ancestor/" here made every
+    // scan allocate a string per key).
+    public static bool IsSameOrDescendant(string path, string ancestorPath) => IsSameOrDescendant(path.AsSpan(), ancestorPath);
 
-        return string.Equals(path, ancestorPath, StringComparison.Ordinal)
-               || path.StartsWith(ancestorPath + "/", StringComparison.Ordinal);
-    }
-
-    // Span overload for the allocation-free read path (inheritance coverage check). Equivalent to the
-    // string version: path equals the ancestor or sits directly under "ancestor/".
+    // True when path equals the ancestor or sits beneath "ancestor/"; everything is beneath an empty ancestor.
     public static bool IsSameOrDescendant(ReadOnlySpan<char> path, string ancestorPath)
     {
         if (string.IsNullOrWhiteSpace(ancestorPath))

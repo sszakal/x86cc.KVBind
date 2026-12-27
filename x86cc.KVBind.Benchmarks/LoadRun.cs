@@ -11,10 +11,10 @@ using x86cc.KVBind.Sample.Api.LargeForms;
 namespace x86cc.KVBind.Benchmarks;
 
 /// <summary>
-/// End-to-end run against the running sample API (Phase 3): for each large-form size and each depth of the
-/// recursive tree (`deep`), creates aggregates and drives the draft workflow over HTTP, recording each call's
-/// round trip and the server's stage timings (Server-Timing). Writes a Markdown report with p50 / p95 per
-/// endpoint and form. The optional filter keeps only forms whose name contains it (e.g. "deep").
+/// End-to-end run against the running sample API (Phase 3): for each large-form size, each depth of the
+/// recursive tree (`deep`) and that tree at about 10,000 and 20,000 values, creates aggregates and drives the
+/// draft workflow over HTTP, recording each call's round trip and the server's stage timings (Server-Timing).
+/// Writes a Markdown report with p50 / p95 per endpoint and form. The optional filter keeps only forms whose name contains it (e.g. "deep").
 ///   dotnet run -c Release --project x86cc.KVBind.Benchmarks -- load http://localhost:5101 [rounds] [report.md] [filter]
 /// </summary>
 public static class LoadRun
@@ -62,7 +62,7 @@ public static class LoadRun
             }
         }
 
-        foreach (var shape in DeepFormShape.ThousandFields.Where(shape => DeepName(shape).Contains(filter, StringComparison.Ordinal)))
+        foreach (var shape in DeepFormShape.ThousandFields.Union(DeepFormShape.GrowingSizes).Where(shape => DeepName(shape).Contains(filter, StringComparison.Ordinal)))
         {
             var form = DeepName(shape);
             var url = $"/api/models/{DeepFormModels.Name}";
@@ -146,7 +146,7 @@ public static class LoadRun
         return sorted[Math.Clamp(index, 0, sorted.Length - 1)];
     }
 
-    private static string DeepName(DeepFormShape shape) => $"deep d{shape.Depth}";
+    private static string DeepName(DeepFormShape shape) => string.Create(CultureInfo.InvariantCulture, $"deep d{shape.Depth}, {shape.FieldValues} values");
 
     private static async Task<JsonObject> Call(List<Sample> samples, string form, string endpoint, Func<Task<HttpResponseMessage>> send)
     {

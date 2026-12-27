@@ -8,7 +8,8 @@ Two kinds of form (see [README.md](README.md)):
   depth 1, 2, 3 and 4.
 
 Measured on an AMD Ryzen 9 9950X with .NET 10.0.2 and Postgres 18 in a local container, in November 2026.
-Every table below is from one run of the current code.
+Every table in sections 1 to 9 is from that machine; sections 10 and 11 (10,000 and 20,000 values,
+many users) were measured later on another one, so do not compare them with the other sections.
 
 **In short:** KVBind's own work grows linearly with the size of the form and stays small. At 2000 fields a
 request spends **26 µs** binding, **27 µs** binding and patching one field, **0.23 ms** validating, and
@@ -77,7 +78,7 @@ ends the branch. Costs roll up through every level by change reactions (each ass
 at every depth, so only the depth changes: 45 flat (1,084 values), 15 × 3 (1,069), 6 × 7 (994) and 3 × 15
 (1,063). Most values sit in the deepest level.
 
-`dotnet run -c Release --project x86cc.KVBind.Benchmarks -- --filter "*DeepForm*"`
+`dotnet run -c Release --project x86cc.KVBind.Benchmarks -- --filter "*DeepFormBenchmarks*"`
 
 | Stage | depth 1 | 2 | 3 | 4 |
 |---|---:|---:|---:|---:|
@@ -271,3 +272,107 @@ The editor renders one level at a time: section cards, then a section's 25 field
 renders no more inputs than a 100-field one. Field edits are batched into one patch (on navigation,
 "Save now", or every 10 s). Collections are paged 50 items at a time. Whether a field changed is checked
 against a set built once per response, not by scanning every changed path per field.
+
+## 10. Growing to 10,000 and 20,000 values
+
+The depth-4 tree of section 3 with more top-level components, so only the size changes: 3, 28 and 57 of them
+(45, 420 and 855 components in all). The values come from many items, not from a schema that declares that many
+fields. Measured on an Apple M3 Max with .NET 10.0.11 in December 2026.
+
+`dotnet run -c Release --project x86cc.KVBind.Benchmarks -- --filter "*DeepFormSize*"`. Mean time per operation,
+with allocation in parentheses. These are short runs of three iterations, and some of the timings at 9,888 values
+are noisy; the allocations are the steadier figure.
+
+| Stage | 1,063 values | 9,888 | 20,125 |
+|---|---:|---:|---:|
+| bind | 36 µs (50 KB) | 0.41 ms (447 KB) | 0.90 ms (925 KB) |
+| project the whole tree to JSON (sample) | 0.25 ms (683 KB) | 3.2 ms (6.3 MB) | 10.7 ms (12.8 MB) |
+| build the tree from empty | 3.7 ms (5.3 MB) | 55 ms (50 MB) | 140 ms (103 MB) |
+| bind + patch 1 field at the deepest level | 43 µs (71 KB) | 0.45 ms (469 KB) | 0.92 ms (947 KB) |
+| bind + patch 1 deepest price (updates every level above) | 50 µs (81 KB) | 0.48 ms (479 KB) | 0.90 ms (957 KB) |
+| bind + patch every leaf's unit cost | 0.29 ms (404 KB) | 3.7 ms (3.7 MB) | 7.6 ms (7.5 MB) |
+| bind + patch every field | 3.0 ms (4.2 MB) | 38 ms (40 MB) | 74 ms (82 MB) |
+| bind + drop the first top-level subtree | 63 µs (84 KB) | 0.58 ms (600 KB) | 1.2 ms (1.2 MB) |
+| validate (100 changes) | 0.34 ms (310 KB) | 3.5 ms (2.9 MB) | 7.0 ms (5.9 MB) |
+| compute deltas (100 changes) | 0.12 ms (580 KB) | 1.2 ms (5.2 MB) | 2.3 ms (10.7 MB) |
+| commit (validate + build, 100 changes) | 0.35 ms (313 KB) | 3.5 ms (2.9 MB) | 7.1 ms (5.9 MB) |
+| rebase with 100 conflicts | 0.19 ms (381 KB) | 1.8 ms (2.9 MB) | 3.6 ms (5.9 MB) |
+
+Memory (`-- memory report.md`, as in section 5):
+
+| Field values | loaded snapshot | + bound root | + every node visited | JSON tree for the client | bytes per field value | stored snapshot |
+|---:|---:|---:|---:|---:|---:|---:|
+| 1,063 | 414 KB | 5 KB | 120 KB | 335 KB | 398 | 208 KB |
+| 9,888 | 3.8 MB | 43 KB | 1.1 MB | 3.0 MB | 403 | 1.9 MB |
+| 20,125 | 7.8 MB | 87 KB | 2.3 MB | 6.2 MB | 405 | 3.9 MB |
+
+- **Most stages stay roughly linear.** From 9,888 to 20,125 values (2.0×) they take 1.9–2.2× as long and allocate
+  about 2×. Projecting to JSON allocates 2× but takes 3.3×.
+- **Building a tree from empty was quadratic in allocation, and is fixed.** Each `INIT` of a nested slot scans every
+  key of the draft (`KVOverlay.ResetSubtree`), and `KVPath.IsSameOrDescendant` allocated a string per key. It no
+  longer allocates: at 20,125 values **325 → 140 ms, 2.0 GB → 103 MB**. The scan itself remains, so the time still
+  grows somewhat faster than the size (2.6× for 2.0×). Dropping a subtree gained too (1.5 → 1.2 ms). These two rows
+  are from after the change (the builds in section 3 are from before it); the other stages did not change.
+- **Small edits pay for the size of the aggregate.** Patching one field costs little more than the bind before it,
+  and in these benchmarks the bind includes copying the snapshot.
+- **Memory per value is constant** at about 400 bytes for this depth.
+
+End to end over HTTP (`-- load http://localhost:5101 5 report.md "deep d4"`), p50 of 5 rounds, one request after
+another, against a Release build of the API and Postgres 18 in a local container:
+
+| | 9,888 values | 20,125 | biggest stages at 20,125 (p50 ms) | response at 20,125 |
+|---|---:|---:|---|---:|
+| build the tree (11,564 / 23,541 operations) | 135 ms | 314 ms | **patch 140**, project 89, persist 64 | 3.5 MB |
+| patch 1 deepest price | 99 ms | 188 ms | project 83, persist 47, load 46, **patch 0.06** | 3.5 MB |
+| get draft | 68 ms | 135 ms | project 82, load 42 | 3.5 MB |
+| validate | 29 ms | 54 ms | load 41, **validate 9.6** | — |
+| commit | 140 ms | 275 ms | persist 130, project 83, load 44, **commit 11** | 512 KB |
+| get snapshot | 26 ms | 53 ms | load 41, project 8.1 | 511 KB |
+
+- **Building is the one request where KVBind is the largest stage:** 45% at 20,125 values (505 ms in all before the
+  change above, 314 ms after it).
+- **Every other request is storage and JSON.** After a full build, each draft response carries the whole tree and
+  all its change rows, even for a one-field patch.
+
+Not measured at these sizes: long histories, the rate run and the capacity run.
+
+## 11. Many users at once
+
+`users` simulates people editing: 20 documents of 9,888 values, a draft per user, and one request per user about
+every 10 s (80% patch three fields, 15% read the draft, 5% validate; nobody commits). A user waits for the answer
+before the next request, so past the limit the queue grows rather than the throughput. 30 s measured per row after
+a 15 s warm-up, one run each, a fresh API process per row, Release build. The API, Postgres and the simulated users
+share one Apple M3 Max (14 cores), so these are limits of that setup, not of a server.
+
+The API on macOS, Postgres in Docker:
+
+| Users | requests/s wanted → done | patch p50 / p95 | API CPU (cores) | API RAM, max | failed |
+|---:|---:|---:|---:|---:|---:|
+| 10 | 1 → 1 | 74 / 92 ms | 0.1 | 0.8 GB | 0 |
+| 100 | 10 → 10 | 53 / 85 ms | 0.6 | 1.6 GB | 0 |
+| 1,000 | 100 → 97 | 105 / 270 ms | 4.4 | 5.8 GB | 0 |
+| 1,500 | 150 → 106 | 5.2 / 9.6 s | 5.5 | 9.7 GB | 0 |
+| 2,000 | 200 → 93 | 12.8 / 16.0 s | 5.4 | 11.1 GB | 0 |
+| 3,000 | 300 → 92 | 26.1 / 26.8 s | 5.5 | 14.2 GB | 0 |
+| 10,000 | 1,000 → 93 | 30 / 39 s | 5.8 | 15.0 GB | 6,780 |
+
+The API in a container next to Postgres (a Docker VM with 12 cores; RAM is the container's, so not quite the same
+measure as above):
+
+| Users | requests/s wanted → done | patch p50 / p95 | API CPU (cores) | API RAM, max | failed |
+|---:|---:|---:|---:|---:|---:|
+| 1,000 | 100 → 98 | 57 / 108 ms | 5.9 | 1.1 GB | 0 |
+| 1,500 | 150 → 152 | 0.18 / 8.7 s | 8.3 | 5.4 GB | 0 |
+| 2,000 | 200 → 174 | 2.1 / 12.2 s | 9.3 | 8.5 GB | 0 |
+| 3,000 | 300 → 178 | 9.2 / 19.8 s | 9.4 | 11.3 GB | 0 |
+
+- **The limit is requests per second, not users:** about 100/s with the API on macOS and about 175/s beside
+  Postgres. 1,000 users at one request every 10 s fit in both; 1,500 do not fit comfortably in either.
+- **On macOS the way to the container is the bottleneck.** The API reads about 200 MB/s from Postgres at every load,
+  a bare transfer over the same port reaches about 300 MB/s, and from 1,500 users all 100 pooled connections are
+  busy. Moving the API beside Postgres nearly doubles the throughput.
+- **Every request loads the whole document** (about 2 MB of JSON) and allocates about 25 MB, so document size times
+  request rate is what a server has to be sized for. Each request costs about 50–60 ms of CPU, almost none of it in
+  KVBind itself (section 10). Loading less per edit, or caching loaded snapshots, would raise the limit most.
+- **RAM follows the queue.** Past the limit every waiting request holds memory, so a server should cap concurrent
+  requests and turn the rest away early instead of letting them time out.

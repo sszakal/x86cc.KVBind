@@ -8,13 +8,31 @@ using x86cc.KVBind.Sample.Api.DeepForms;
 
 namespace x86cc.KVBind.Benchmarks;
 
-// The stages of one API request on the recursive component tree (`deep`), with about 1,000 field values at
-// depth 1, 2, 3 and 4 and the same 45 (42) components, so only the depth changes (DeepFormShape):
-//   dotnet run -c Release --project x86cc.KVBind.Benchmarks -- --filter "*DeepForm*"
+// About 1,000 field values at depth 1, 2, 3 and 4 with the same 45 (42) components, so only the depth changes:
+//   dotnet run -c Release --project x86cc.KVBind.Benchmarks -- --filter "*DeepFormBenchmarks*"
+public class DeepFormBenchmarks : DeepFormStages
+{
+    [Params(1, 2, 3, 4)]
+    public int Depth { get; set; }
+
+    protected override DeepFormShape Shape => DeepFormShape.AtDepth(this.Depth);
+}
+
+// The same depth-4 tree at about 1,000, 10,000 and 20,000 field values, so only the size changes:
+//   dotnet run -c Release --project x86cc.KVBind.Benchmarks -- --filter "*DeepFormSize*"
+public class DeepFormSizeBenchmarks : DeepFormStages
+{
+    [Params(1_000, 10_000, 20_000)]
+    public int Fields { get; set; }
+
+    protected override DeepFormShape Shape => DeepFormShape.OfSize(this.Fields);
+}
+
+// The stages of one API request on the recursive component tree (`deep`), for the shape a subclass picks.
 // Each benchmark binds its own overlay, as a request does, except Validate/Deltas/Commit which reuse one.
 [MemoryDiagnoser]
 [ShortRunJob]
-public class DeepFormBenchmarks
+public abstract class DeepFormStages
 {
     private const int ChangedFields = 100;
 
@@ -31,14 +49,13 @@ public class DeepFormBenchmarks
     private KVSnapshot upstream = null!;
     private KVCommit upstreamCommit = null!;
 
-    [Params(1, 2, 3, 4)]
-    public int Depth { get; set; }
+    protected abstract DeepFormShape Shape { get; }
 
     [GlobalSetup]
     public void Setup()
     {
         this.model = SampleSetup.CreateCatalog(out _).Find(DeepFormModels.Name)!;
-        var shape = DeepFormShape.AtDepth(this.Depth);
+        var shape = this.Shape;
 
         this.build = [KVPatchOperation.Set("/Title", "Tree"), .. DeepFormFiller.Build(shape)];
         var overlay = KVOverlay.Create(this.model.Definition.NewSnapshot(), "setup");

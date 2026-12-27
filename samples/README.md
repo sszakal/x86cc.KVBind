@@ -102,7 +102,7 @@ dotnet run -c Release --project x86cc.KVBind.Benchmarks -- load http://localhost
 
 `deep` (`DeepForms/`) is written by hand, since one recursive definition serves any depth; `DeepFormFiller`
 grows a tree of a given shape. The benchmarks use about 1,000 field values at depth 1, 2, 3 and 4 with the
-same number of components, so only the depth changes:
+same number of components, so only the depth changes, and at about 10,000 and 20,000 values at depth 4:
 
 ```bash
 dotnet run -c Release --project x86cc.KVBind.Benchmarks -- --filter "*DeepForm*"
@@ -118,6 +118,11 @@ dotnet run -c Release --project x86cc.KVBind.Benchmarks -- memory memory.md
 
 # Capacity: completely filled 1,000 / 2,000-field forms, flat and four levels deep
 dotnet run -c Release --project x86cc.KVBind.Benchmarks -- capacity capacity.md
+
+# Many users editing 10,000-value documents: response times, CPU and RAM. Set up once for the most users, then
+# restart the API before each run; the API is named by process id or by container
+dotnet run -c Release --project x86cc.KVBind.Benchmarks -- users-setup http://localhost:5101 1000 drafts.txt
+dotnet run -c Release --project x86cc.KVBind.Benchmarks -- users http://localhost:5101 <apiPid> 1000 drafts.txt 30 10 users.md
 ```
 
 The results and the hot spots found are in [PERFORMANCE.md](PERFORMANCE.md).

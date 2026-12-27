@@ -36,6 +36,31 @@ public sealed class DeepFormTests
         shape.FieldValues.Should().BeInRange(950, 1100);
     }
 
+    [Theory]
+    [InlineData(10_000)]
+    [InlineData(20_000)]
+    public void ATreeOfManyThousandFields_BuildsCommitsAndPatchesEveryField(int fieldValues)
+    {
+        var shape = DeepFormShape.OfSize(fieldValues);
+        var (root, overlay) = Build(shape);
+
+        shape.FieldValues.Should().BeInRange(fieldValues * 95 / 100, fieldValues * 105 / 100);
+        overlay.Changes.Keys.Count(key => !key.Contains('$', StringComparison.Ordinal)).Should().Be(shape.FieldValues);
+        root.Validate().Errors.Should().BeEmpty();
+        root.TotalCost.Should().Be(DeepFormFiller.ExpectedTotal(shape));
+        DeepForm.CountAll(root.Components).Should().Be(shape.Components);
+
+        var committed = overlay.Snapshot.Clone();
+        committed.Apply(root.CreateCommit(DateTimeOffset.UtcNow));
+        var draft = (DeepForm)Model.Bind(KVOverlay.Create(committed, "alice"), null);
+        draft.TotalCost.Should().Be(DeepFormFiller.ExpectedTotal(shape));
+
+        draft.Patch(DeepFormFiller.SetAll(shape, variant: 1).ToArray());
+
+        draft.Validate().Errors.Should().BeEmpty();
+        draft.TotalCost.Should().Be(DeepFormFiller.ExpectedTotal(shape, variant: 1));
+    }
+
     [Fact]
     public void ALeafChange_RipplesUpEveryAssemblyToTheRoot()
     {

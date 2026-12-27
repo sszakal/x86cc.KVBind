@@ -49,6 +49,22 @@ public class KVPathTests
         KVPath.IsSameOrDescendant(path.AsSpan(), ancestorPath).Should().Be(expected, "the span overload must agree with the string overload");
     }
 
+    // Scans over a draft call this once per stored key: allocating here made building a large tree quadratic.
+    [Fact]
+    public void IsSameOrDescendant_DoesNotAllocate()
+    {
+        KVPath.IsSameOrDescendant("Components/c1/Name", "Components/c1");
+        var before = GC.GetAllocatedBytesForCurrentThread();
+
+        for (var i = 0; i < 1_000; i++)
+        {
+            KVPath.IsSameOrDescendant("Components/c1/Name", "Components/c1");
+            KVPath.IsSameOrDescendant("Components/c2/Name", "Components/c1");
+        }
+
+        (GC.GetAllocatedBytesForCurrentThread() - before).Should().Be(0);
+    }
+
     [Theory]
     [InlineData("a/b", "", "a/b")]
     [InlineData("a", "a", "")]

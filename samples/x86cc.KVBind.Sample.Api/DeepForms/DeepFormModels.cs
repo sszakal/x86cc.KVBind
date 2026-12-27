@@ -23,6 +23,17 @@ public sealed record DeepFormShape(int TopLevel, int Branching, int Depth, int M
         new(3, 2, 4),
     ];
 
+    /// <summary>
+    /// The same depth-4 tree at about 1,000, 10,000 and 20,000 field values, so the shapes differ in size
+    /// only: 3 (1,063 values), 28 (9,888) and 57 (20,125) top-level components, 45, 420 and 855 in all.
+    /// </summary>
+    public static readonly DeepFormShape[] GrowingSizes =
+    [
+        new(3, 2, 4),
+        new(28, 2, 4),
+        new(57, 2, 4),
+    ];
+
     public int Components => this.TopLevel * Enumerable.Range(0, this.Depth).Sum(level => (int)Math.Pow(this.Branching, level));
 
     public int Leaves => this.TopLevel * (int)Math.Pow(this.Branching, this.Depth - 1);
@@ -35,6 +46,9 @@ public sealed record DeepFormShape(int TopLevel, int Branching, int Depth, int M
         4 + (this.Components * (10 + (3 * this.Measurements))) + ((this.Components - this.Leaves) * 4) + (this.Leaves * 5);
 
     public static DeepFormShape AtDepth(int depth) => ThousandFields.Single(shape => shape.Depth == depth);
+
+    /// <summary>The shape of <see cref="GrowingSizes"/> closest to <paramref name="fieldValues"/>.</summary>
+    public static DeepFormShape OfSize(int fieldValues) => GrowingSizes.MinBy(shape => Math.Abs(shape.FieldValues - fieldValues))!;
 
     public override string ToString() => $"depth {this.Depth}: {this.TopLevel} × {this.Branching}^n";
 }
