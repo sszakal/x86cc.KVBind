@@ -7,6 +7,36 @@ namespace x86cc.KVBind.UnitTests.Core.Migrations;
 
 public class MigrationCommitTests
 {
+    // The steps' order decides, not the order in which a store returns the commit's keys.
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public void RemovingASubtree_AlsoRemovesWhatEarlierStepsWroteIntoIt(bool removeLast, bool expectRenamed)
+    {
+        var snapshot = new KVSnapshot { SchemaVersion = 1, LastCommitId = Guid.NewGuid() };
+        snapshot.Data["Title"] = "kept";
+        snapshot.Data["Contact/Phone"] = "555";
+        var before = snapshot.Clone();
+        var contact = KVTarget.Root.Seg("Contact");
+        var migration = KVMigration.Define(2, steps =>
+        {
+            if (!removeLast) steps.Remove(contact);
+            steps.RenameField(KVTarget.Root.Seg("Contact").Seg("Phone"), "Mobile");
+            if (removeLast) steps.Remove(contact);
+        });
+
+        var commit = KVMigrator.Migrate(snapshot, [migration]).Single();
+
+        snapshot.Data.ContainsKey("Contact/Mobile").Should().Be(expectRenamed);
+        snapshot.Data.ContainsKey("Contact/Phone").Should().BeFalse();
+        snapshot.Data.Should().ContainKey("Title");
+
+        // Replayed from a store that returns the keys in reverse, the history gives the same data.
+        commit.Changes = new KVDictionary(commit.Changes.Reverse());
+        before.Apply(commit);
+        before.Data.Should().BeEquivalentTo(snapshot.Data);
+    }
+
     [Fact]
     public async Task Batch_runs_prepare_once_over_only_the_subset_that_needs_each_migration()
     {

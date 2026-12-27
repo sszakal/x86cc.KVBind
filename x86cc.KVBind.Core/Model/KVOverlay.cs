@@ -85,8 +85,15 @@ public sealed class KVOverlay
         {
             foreach (var (path, value) in commit.Changes)
             {
-                if (value == KVValue.Tombstone) overlay.Remove(path);
-                else overlay.Set(path, value);
+                if (value == KVValue.Tombstone)
+                {
+                    overlay.Remove(path);
+                }
+                else
+                {
+                    overlay.ReviveDeletedAncestor(path);
+                    overlay.Set(path, value);
+                }
             }
         }
 
@@ -283,6 +290,11 @@ public sealed class KVOverlay
         if (missingCommits.Count == 0)
             return KVRebaseOutcome.AlreadyCurrent;
 
+        // Deleting something the base never had (an item this draft added itself) leaves nothing to delete, but
+        // would hide what upstream put at the same path.
+        foreach (var path in this.Changes.Where(change => change.Value == KVValue.Tombstone && !this.Snapshot.ContainsPathOrDescendant(change.Key)).Select(change => change.Key).ToList())
+            this.Changes.Remove(path);
+
         var theirs = FromCommits(this.Snapshot, missingCommits);
         var result = KVMerge.Merge(this.Snapshot, theirs.Changes, this.Changes);
 
@@ -448,6 +460,16 @@ public sealed class KVOverlay
             throw new InvalidOperationException($"Path '{path}' is inherited from the parent and is read-only.");
     }
 
+    // An item one commit deleted and a later one added again under the same id: the deletion would go on hiding the
+    // new item, so it becomes the deletion of what the base held there.
+    private void ReviveDeletedAncestor(string path)
+    {
+        if (!this.IsRemoved(path)) return;
+
+        for (var slash = path.IndexOf('/'); slash >= 0; slash = path.IndexOf('/', slash + 1))
+            this.ReviveRemovedPath(path[..slash]);
+    }
+
     // Entries on computed fields are recalculated, not chosen. A field is found through the $type of the
     // collection items and nested nodes on its path, as the draft or else the target holds it.
     private void MarkComputedEntries(KVNodeDefinition definition, KVOverlay theirs)
@@ -539,13 +561,11 @@ public sealed class KVOverlay
         switch (conflict.Resolution)
         {
             case KVConflictResolution.Ours:
-                // Keep the draft as-is. For a delete/edit conflict that means the tombstone stays.
-                if (conflict.Kind == KVConflictKind.Structural)
+                // Keep the draft as-is. The new base may lack what the draft did not edit (upstream switched or
+                // deleted the node or item) or hold what the draft does not have (it switched or deleted it), so
+                // the whole subtree is written.
+                if (conflict.Kind is KVConflictKind.Structural or KVConflictKind.DeleteEdit)
                     this.KeepDraftSubtree(conflict.Path);
-
-                // For item-level DeleteEdit Ours — no changes needed:
-                //   Case A (we deleted, target modified): tombstone stays, $items already excludes the item.
-                //   Case B (target deleted, we edited): our field changes stay, $items already includes the item.
                 break;
 
             case KVConflictResolution.Theirs:
@@ -683,9 +703,6 @@ public sealed class KVOverlay
         // No draft entry means the merge left membership to the target, so start the repair from the target's.
         if (!this.Changes.TryGetValue(itemsPath, out var currentItems))
             this.RebaseTarget!.Data.TryGetValue(itemsPath, out currentItems);
-        if (currentItems == KVValue.Tombstone)
-            return;
-
         var ids = KVMerge.ExtractItemIds(currentItems);
 
         // Decided by base membership rather than by data under the item path: an item can have no fields.
@@ -716,7 +733,7 @@ public sealed class KVOverlay
         var itemsPath = KVPath.Combine(parentPath, "$items");
         var itemId = KVMerge.LastSegment(conflict.Path);
 
-        if (!this.Changes.TryGetValue(itemsPath, out var currentItems) || currentItems == KVValue.Tombstone)
+        if (!this.Changes.TryGetValue(itemsPath, out var currentItems))
             return;
 
         var ids = KVMerge.ExtractItemIds(currentItems);

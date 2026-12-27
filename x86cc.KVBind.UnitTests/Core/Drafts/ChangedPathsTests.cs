@@ -8,7 +8,7 @@ namespace x86cc.KVBind.UnitTests.Core.Drafts;
 // whole aggregate, on a recursive model with groups, collections and nested nodes.
 public class ChangedPathsTests
 {
-    private static readonly KVNodeDefinition Definition = BuildDefinition();
+    internal static readonly KVNodeDefinition Definition = BuildDefinition();
 
     public static TheoryData<int> Seeds => [.. Enumerable.Range(1, 60)];
 
@@ -53,6 +53,8 @@ public class ChangedPathsTests
 
                 found.Should().Be(overlay.TryGet(path, out var byPath), path);
                 byParts.Should().BeSameAs(byPath, path);
+                overlay.TryGet(path.AsSpan(), out var bySpan).Should().Be(found, path);
+                bySpan.Should().BeSameAs(byPath, path);
             }
         }
     }
@@ -107,18 +109,8 @@ public class ChangedPathsTests
     [Fact]
     public void AnUntouchedDraft_HasNoChanges() => CommittedTree().GetAllChanges().Changes.Should().BeEmpty();
 
-    private static void AssertSameAsFullWalk(ChangedRoot root, string because)
-    {
-        var changes = Describe(root.GetAllChanges().Changes);
-        var all = Describe(root.ComputeDeltas(string.Empty, isCollectionItem: false, changed: null).Flatten());
-        changes.Should().Equal(all, because);
-    }
-
-    private static string[] Describe(IEnumerable<KVChangeDelta> changes) =>
-        [.. changes.Select(change => $"{change.ChangeType} {change.Path}")];
-
     // Three parts, each an assembly of two parts, each of those an assembly of one: committed and rebound.
-    private static ChangedRoot CommittedTree()
+    internal static ChangedRoot CommittedTree()
     {
         var root = KVRootNode.CreateNew<ChangedRoot>(KVOverlay.Create(new KVSnapshot(), "alice"), Definition);
         root.Title = "title";
@@ -139,14 +131,8 @@ public class ChangedPathsTests
         return KVRootNode.Create<ChangedRoot>(KVOverlay.Create(snapshot, "bob"), Definition);
     }
 
-    private static void AddAssembly(ChangedRoot root, string collection, string id) => root.Patch(
-        KVPatchOperation.Add(collection, new KVAddPatchPayload(id)),
-        KVPatchOperation.Set($"{collection}/{id}/Name", id),
-        KVPatchOperation.Set($"{collection}/{id}/Info/Code", id),
-        KVPatchOperation.Init($"{collection}/{id}/Detail", "ASSEMBLY"));
-
     // One random edit at a random depth.
-    private static void Edit(ChangedRoot root, Random random)
+    internal static void Edit(ChangedRoot root, Random random)
     {
         var collection = "/Parts";
         var parts = root.Parts;
@@ -186,6 +172,22 @@ public class ChangedPathsTests
             return;
         }
     }
+
+    private static void AssertSameAsFullWalk(ChangedRoot root, string because)
+    {
+        var changes = Describe(root.GetAllChanges().Changes);
+        var all = Describe(root.ComputeDeltas(string.Empty, isCollectionItem: false, changed: null).Flatten());
+        changes.Should().Equal(all, because);
+    }
+
+    private static string[] Describe(IEnumerable<KVChangeDelta> changes) =>
+        [.. changes.Select(change => $"{change.ChangeType} {change.Path}")];
+
+    private static void AddAssembly(ChangedRoot root, string collection, string id) => root.Patch(
+        KVPatchOperation.Add(collection, new KVAddPatchPayload(id)),
+        KVPatchOperation.Set($"{collection}/{id}/Name", id),
+        KVPatchOperation.Set($"{collection}/{id}/Info/Code", id),
+        KVPatchOperation.Init($"{collection}/{id}/Detail", "ASSEMBLY"));
 
     private static KVNodeDefinition BuildDefinition()
     {

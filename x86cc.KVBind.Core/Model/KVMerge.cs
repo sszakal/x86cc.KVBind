@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text.Json;
@@ -72,17 +73,19 @@ public static class KVMerge
     {
         private readonly KVSnapshot baseSnapshot;
 
-        private readonly IReadOnlyDictionary<string, KVValue> theirs;
+        // The upstream change-set.
+        private readonly KVDictionary theirs;
 
         // The draft change-set ("ours").
-        private readonly IReadOnlyDictionary<string, KVValue> changes;
+        private readonly KVDictionary changes;
 
         // "Theirs" resolved against the base: an overlay whose TryGet/IsRemoved give the upstream-effective
         // value at any path (their override, or the base value, or absent when they deleted it).
         private readonly KVOverlay theirsOverlay;
 
-        // The set of leaf paths upstream actually changed vs base.
-        private readonly HashSet<string> mainChanged;
+        // The leaf paths upstream actually changed vs base, as a store for its subtree lookups; the values are
+        // only a mark.
+        private readonly KVDictionary mainChanged;
 
         // Tracks every mainChanged path already represented by some entry (conflict or grouped incoming),
         // so the trailing scalar-incoming pass doesn't double-report.
@@ -94,7 +97,9 @@ public static class KVMerge
 
         private readonly Dictionary<string, KVValue> mergedItemArrays = new(System.StringComparer.Ordinal);
 
-        private readonly List<string> structuralNodes = [];
+        // Nodes and items one entry decides as a whole. Nothing beneath them gets an entry of its own: its
+        // resolution would undo part of the outer one.
+        private readonly HashSet<string> decided = new(System.StringComparer.Ordinal);
 
         public MergeRun(
             KVSnapshot baseSnapshot,
@@ -102,11 +107,11 @@ public static class KVMerge
             IReadOnlyDictionary<string, KVValue> ours)
         {
             this.baseSnapshot = baseSnapshot;
-            this.theirs = theirs;
-            this.changes = ours;
+            this.theirs = new KVDictionary(theirs);
+            this.changes = ours as KVDictionary ?? new KVDictionary(ours);
             this.theirsOverlay = KVOverlay.Create(baseSnapshot, "upstream");
-            this.theirsOverlay.Changes = new KVDictionary(theirs);
-            this.mainChanged = ComputeMainChanged(baseSnapshot, theirs);
+            this.theirsOverlay.Changes = this.theirs;
+            this.mainChanged = ComputeMainChanged(baseSnapshot, this.theirs);
         }
 
         public KVMergeResult Run()
@@ -129,19 +134,21 @@ public static class KVMerge
         }
 
         // Upserts that differ from base; prefix tombstones expanded against the base leaves they remove.
-        private static HashSet<string> ComputeMainChanged(KVSnapshot baseSnapshot, IReadOnlyDictionary<string, KVValue> theirs)
+        private static KVDictionary ComputeMainChanged(KVSnapshot baseSnapshot, KVDictionary theirs)
         {
-            var changed = new HashSet<string>(System.StringComparer.Ordinal);
+            KVValue mark = new KVValue<bool>(true);
+            var changed = new KVDictionary();
             foreach (var (k, v) in theirs)
             {
                 if (v == KVValue.Tombstone)
                 {
-                    changed.UnionWith(baseSnapshot.Data.KeysUnder(k));
+                    foreach (var removed in baseSnapshot.Data.KeysUnder(k))
+                        changed[removed] = mark;
                 }
                 else
                 {
                     baseSnapshot.Data.TryGetValue(k, out var bv);
-                    if (!ValueEquals(v, bv)) changed.Add(k);
+                    if (!ValueEquals(v, bv)) changed[k] = mark;
                 }
             }
 
@@ -201,19 +208,58 @@ public static class KVMerge
         // Upstream-effective value at a path (false when upstream deleted it).
         private bool TheirsGet(string path, out KVValue? value) => this.theirsOverlay.TryGet(path, out value);
 
-        private bool OverlayTouchedUnder(string path) =>
-            this.changes.Keys.Any(k => KVPath.IsSameOrDescendant(k, path) && this.changes[k] != null);
+        private bool OverlayTouchedUnder(string path) => this.changes.ContainsUnder(path);
 
-        private bool DraftDeletedAtOrAbove(string path) =>
-            this.changes.Any(pair => pair.Value == KVValue.Tombstone && KVPath.IsSameOrDescendant(path, pair.Key));
+        private bool UpstreamHoldsUnder(string path) =>
+            this.baseSnapshot.Data.KeysUnder(path).Concat(this.theirs.KeysUnder(path)).Any(key => this.TheirsGet(key, out _));
 
-        private bool CoveredByStructuralNode(string path) =>
-            this.structuralNodes.Any(n => KVPath.IsSameOrDescendant(path, n));
+        private bool DraftDeletedAtOrAbove(string path) => this.changes.IsDeleted(path);
 
-        private void ConsumeMainChangedUnder(string path)
+        private bool IsDecided(string path)
         {
-            foreach (var p in this.mainChanged.Where(p => KVPath.IsSameOrDescendant(p, path)).ToList())
-                this.consumed.Add(p);
+            if (this.decided.Count == 0) return false;
+
+            var lookup = this.decided.GetAlternateLookup<ReadOnlySpan<char>>();
+            var ancestor = path.AsSpan();
+            while (!lookup.Contains(ancestor))
+            {
+                var slash = ancestor.LastIndexOf('/');
+                if (slash < 0) return false;
+                ancestor = ancestor[..slash];
+            }
+
+            return true;
+        }
+
+        private void DecideAsAWhole(string path)
+        {
+            this.decided.Add(path);
+            this.consumed.UnionWith(this.mainChanged.KeysUnder(path));
+        }
+
+        // True when the path is in a collection item that is not on both sides: one upstream removed, one it added
+        // and the draft does not have, or one the draft removed. The membership pass decides those.
+        private bool IsInItemAddedOrRemoved(string path)
+        {
+            for (var end = path.Length; end > 0; end = path.LastIndexOf('/', end - 1))
+            {
+                var slash = path.LastIndexOf('/', end - 1);
+                if (slash < 0) return false;
+
+                var itemsPath = KVPath.Combine(path[..slash], ItemsSegment);
+                var draftChangedItems = this.changes.TryGetValue(itemsPath, out var ourItems);
+                if (!draftChangedItems && !this.mainChanged.ContainsKey(itemsPath)) continue;
+
+                var id = path[(slash + 1)..end];
+                bool Lists(KVValue? items) => ExtractItemIds(items).Contains(id, System.StringComparer.Ordinal);
+
+                this.TheirsGet(itemsPath, out var theirItems);
+                var inBase = Lists(this.baseSnapshot.Data.GetValueOrDefault(itemsPath));
+                if (inBase && draftChangedItems && !Lists(ourItems)) return true;
+                if (inBase != Lists(theirItems) && (inBase || !this.OverlayTouchedUnder(path[..end]))) return true;
+            }
+
+            return false;
         }
 
         // ── Pass 0 — $type changes upstream made: conflicts and incoming node switches ──
@@ -223,17 +269,20 @@ public static class KVMerge
         // raising an overlapping one, whose resolution could undo part of the outer one.
         private void DetectTypeChanges()
         {
-            var typeKeys = this.mainChanged
+            var typeKeys = this.mainChanged.Keys
+                .Concat(this.changes.Keys)
                 .Where(k => IsReservedLeaf(k, TypeSegment))
+                .Distinct(System.StringComparer.Ordinal)
                 .OrderBy(k => k.Count(c => c == '/'))
                 .ThenBy(k => k, System.StringComparer.Ordinal)
                 .ToList();
             foreach (var key in typeKeys)
             {
-                if (this.consumed.Contains(key)) continue;
                 var nodePath = ParentPath(key);
                 if (string.IsNullOrEmpty(nodePath)) continue;
-                if (this.CoveredByStructuralNode(nodePath)) continue;
+                if (this.IsDecided(nodePath) || this.DraftDeletedAtOrAbove(nodePath) || this.IsInItemAddedOrRemoved(nodePath)) continue;
+
+                if (this.DecideNodeTheDraftDroppedOrSwitched(key, nodePath) || !this.mainChanged.ContainsKey(key)) continue;
 
                 this.baseSnapshot.Data.TryGetValue(key, out var baseType);
                 var upstreamKeepsNode = this.TheirsGet(key, out var mainType);
@@ -249,8 +298,12 @@ public static class KVMerge
 
                 if (this.OverlayTouchedUnder(nodePath))
                 {
-                    // Upstream dropped the node, or the draft deleted it: delete/edit handling owns those cases.
-                    if (this.changes.ContainsKey(key) || !upstreamKeepsNode || this.DraftDeletedAtOrAbove(nodePath)) continue;
+                    // Upstream dropped a node the draft edited beneath: keep the edited node, or drop it.
+                    if (!upstreamKeepsNode)
+                    {
+                        this.AddDeletedUpstream(nodePath);
+                        continue;
+                    }
 
                     // Upstream switched the type of a node the draft edited beneath (its fields, or a nested
                     // node's type). Merging leaf by leaf would mix the two types' fields, so the whole node is
@@ -264,8 +317,43 @@ public static class KVMerge
                     Path = nodePath, Kind = KVConflictKind.Incoming,
                     BaseValue = baseType, MainValue = mainType, OursValue = null,
                 });
-                this.ConsumeMainChangedUnder(nodePath);
+                this.DecideAsAWhole(nodePath);
             }
+        }
+
+        // A node the draft dropped, or switched to another type, while upstream changed something in it. The draft
+        // records either leaf by leaf, so what upstream added there would otherwise end up in a node that is gone
+        // or has another type. (Upstream switching the type too is handled with its other type changes.)
+        private bool DecideNodeTheDraftDroppedOrSwitched(string key, string nodePath)
+        {
+            if (!this.changes.TryGetValue(key, out var oursType)
+                || !this.baseSnapshot.Data.TryGetValue(key, out var baseType)
+                || ValueEquals(oursType, baseType)
+                || !this.mainChanged.ContainsUnder(nodePath))
+            {
+                return false;
+            }
+
+            var dropped = oursType == KVValue.Tombstone;
+            var upstreamKeepsNode = this.TheirsGet(key, out var mainType);
+            if (!dropped)
+            {
+                if (this.mainChanged.ContainsKey(key)) return false;
+                this.AddStructural(nodePath, baseType, mainType, oursType);
+                return true;
+            }
+
+            if (upstreamKeepsNode)
+            {
+                this.conflicts.Add(new KVConflict
+                {
+                    Path = nodePath, Kind = KVConflictKind.DeleteEdit,
+                    BaseValue = baseType, MainValue = mainType, OursValue = null,
+                });
+            }
+
+            this.DecideAsAWhole(nodePath); // with nothing to choose when both sides dropped it
+            return true;
         }
 
         private void AddStructural(string nodePath, KVValue? baseType, KVValue? mainType, KVValue? oursType)
@@ -275,18 +363,32 @@ public static class KVMerge
                 Path = nodePath, Kind = KVConflictKind.Structural,
                 BaseValue = baseType, MainValue = mainType, OursValue = oursType,
             });
-            this.structuralNodes.Add(nodePath);
-            this.ConsumeMainChangedUnder(nodePath);
+            this.DecideAsAWhole(nodePath);
+        }
+
+        // Upstream deleted an item or nested node the draft edited.
+        private void AddDeletedUpstream(string path)
+        {
+            this.conflicts.Add(new KVConflict
+            {
+                Path = path, Kind = KVConflictKind.DeleteEdit,
+                BaseValue = null, MainValue = null, OursValue = KVValue.FromObject(true),
+            });
+            this.DecideAsAWhole(path);
         }
 
         // ── Pass 1 — collection membership ($items) ──────────────────────────────────
+        // Only collections a side touched can differ: by their own $items, or because upstream deleted something
+        // above them, which mainChanged lists. A membership neither side touched merges to itself.
         private void MergeCollectionMemberships()
         {
-            var itemsKeys = this.baseSnapshot.Data.Keys
+            var itemsKeys = this.mainChanged.Keys
                 .Concat(this.theirs.Keys)
                 .Concat(this.changes.Keys)
                 .Where(k => IsReservedLeaf(k, ItemsSegment))
-                .Distinct(System.StringComparer.Ordinal);
+                .Distinct(System.StringComparer.Ordinal)
+                .OrderBy(k => k.Count(c => c == '/')) // outer items first: they decide the collections inside them
+                .ToList();
 
             foreach (var key in itemsKeys)
                 this.MergeMembership(key);
@@ -294,8 +396,8 @@ public static class KVMerge
 
         private void MergeMembership(string key)
         {
-            if (this.CoveredByStructuralNode(key)) return;
-            if (this.changes.TryGetValue(key, out var oursTomb) && oursTomb == KVValue.Tombstone) return;
+            if (this.IsDecided(key)) return;
+            if (this.DraftDeletedAtOrAbove(ParentPath(key))) return; // the tombstone pass decides what the draft deleted
 
             var collectionPath = ParentPath(key);
             this.TheirsGet(key, out var theirsItemsValue);
@@ -313,7 +415,8 @@ public static class KVMerge
             var addedByOursSet = addedByOurs.ToHashSet(System.StringComparer.Ordinal);
             var removedByOurs = baseIds.Except(ourIds, System.StringComparer.Ordinal).ToHashSet(System.StringComparer.Ordinal);
 
-            var caseBConflicted = this.AddDeletedItemConflicts(key, collectionPath, removedByTarget, removedByOurs);
+            this.AddItemsTheDraftRemovedInPlace(collectionPath, targetIds, removedByOurs);
+            var caseBConflicted = this.AddDeletedItemConflicts(collectionPath, removedByTarget, removedByOurs);
             this.AddIncomingItemAdditions(collectionPath, addedByTarget, addedByOursSet);
             this.AddIncomingItemRemovals(collectionPath, removedByTarget, removedByOurs, caseBConflicted);
 
@@ -343,13 +446,32 @@ public static class KVMerge
             // A draft that edited $items always gets the merged array (it replaces the draft's own). An
             // untouched one is only seeded when the merge differs from the target; otherwise the target
             // shows through after the base swap and the draft stays free of a redundant $items entry.
+            // A list the draft deleted and that stays empty stays deleted.
+            if (oursItemsValue == KVValue.Tombstone && mergedIds.Count == 0) return;
             if (oursTouchedItems || !mergedIds.SequenceEqual(targetIds, System.StringComparer.Ordinal))
                 this.mergedItemArrays[key] = BuildItemsValue(mergedIds);
         }
 
+        // Conflict: ours removed an item upstream edited, with a node initialized again, which deletes leaf by leaf.
+        // (An item removed by itself has its own tombstone, for the tombstone pass.)
+        private void AddItemsTheDraftRemovedInPlace(string collectionPath, List<string> targetIds, HashSet<string> removedByOurs)
+        {
+            foreach (var id in targetIds.Where(removedByOurs.Contains))
+            {
+                var itemPath = KVPath.Combine(collectionPath, id);
+                if (this.changes.ContainsKey(itemPath) || !this.mainChanged.ContainsUnder(itemPath)) continue;
+
+                this.conflicts.Add(new KVConflict
+                {
+                    Path = itemPath, Kind = KVConflictKind.DeleteEdit,
+                    BaseValue = KVValue.FromObject(true), MainValue = KVValue.FromObject(true), OursValue = null,
+                });
+                this.DecideAsAWhole(itemPath);
+            }
+        }
+
         // Conflict: target deleted an item ours edited (Case B). Returns the conflicted item ids.
         private List<string> AddDeletedItemConflicts(
-            string key,
             string collectionPath,
             List<string> removedByTarget,
             HashSet<string> removedByOurs)
@@ -357,27 +479,21 @@ public static class KVMerge
             var caseBConflicted = new List<string>();
             foreach (var id in removedByTarget)
             {
-                if (removedByOurs.Contains(id)) continue;                      // both deleted — clean.
-                if (!this.ItemEditedByOurs(key, collectionPath, id)) continue; // target deleted, ours untouched — incoming remove.
+                if (removedByOurs.Contains(id))
+                {
+                    this.DecideAsAWhole(KVPath.Combine(collectionPath, id)); // both deleted: nothing to choose
+                    continue;
+                }
+
+                if (!this.OverlayTouchedUnder(KVPath.Combine(collectionPath, id))) continue; // target deleted, ours untouched — incoming remove.
 
                 caseBConflicted.Add(id);
                 var itemPath = KVPath.Combine(collectionPath, id);
-                foreach (var sub in this.changes.Keys.Where(k => KVPath.IsSameOrDescendant(k, itemPath)))
-                    this.consumed.Add(sub);
-                this.conflicts.Add(new KVConflict
-                {
-                    Path = itemPath, Kind = KVConflictKind.DeleteEdit,
-                    BaseValue = null, MainValue = null, OursValue = KVValue.FromObject(true),
-                });
+                this.AddDeletedUpstream(itemPath);
             }
 
             return caseBConflicted;
         }
-
-        private bool ItemEditedByOurs(string key, string collectionPath, string id) =>
-            this.changes.Keys.Any(k =>
-                !string.Equals(k, key, System.StringComparison.Ordinal) &&
-                KVPath.IsSameOrDescendant(k, KVPath.Combine(collectionPath, id)));
 
         // Incoming: target added an item ours did not.
         private void AddIncomingItemAdditions(string collectionPath, IEnumerable<string> addedByTarget, HashSet<string> addedByOursSet)
@@ -393,7 +509,7 @@ public static class KVMerge
                     Path = itemPath, Kind = KVConflictKind.IncomingItem,
                     BaseValue = null, MainValue = KVValue.FromObject(true), OursValue = null,
                 });
-                this.ConsumeMainChangedUnder(itemPath);
+                this.DecideAsAWhole(itemPath);
             }
         }
 
@@ -415,7 +531,7 @@ public static class KVMerge
                     Path = itemPath, Kind = KVConflictKind.IncomingItem,
                     BaseValue = KVValue.FromObject(true), MainValue = null, OursValue = null,
                 });
-                this.ConsumeMainChangedUnder(itemPath);
+                this.DecideAsAWhole(itemPath);
             }
         }
 
@@ -425,15 +541,14 @@ public static class KVMerge
             var tombstones = this.changes.Where(p => p.Value == KVValue.Tombstone).Select(p => p.Key).ToList();
             foreach (var tombstone in tombstones)
             {
-                if (this.CoveredByStructuralNode(tombstone)) continue;
+                if (this.IsDecided(tombstone) || IsReservedLeaf(tombstone, ItemsSegment)) continue;
 
-                var mainUnder = this.mainChanged.Where(path => KVPath.IsSameOrDescendant(path, tombstone)).ToList();
-                foreach (var path in mainUnder) this.consumed.Add(path);
+                var mainUnder = this.mainChanged.KeysUnder(tombstone).ToList();
+                this.consumed.UnionWith(mainUnder);
 
-                // Only a conflict when upstream actively KEPT at least one path under our deletion.
-                // If everything under it is also absent upstream, both sides deleted the same thing — clean.
-                var mainActiveUnder = mainUnder.Where(path => this.TheirsGet(path, out _)).ToList();
-                if (mainActiveUnder.Count == 0) continue;
+                // A conflict when upstream changed something in what we deleted and still has it, even if all it did
+                // was delete a part. If nothing is left there upstream, both sides deleted the same thing.
+                if (mainUnder.Count == 0 || !this.UpstreamHoldsUnder(tombstone)) continue;
 
                 this.baseSnapshot.Data.TryGetValue(tombstone, out var baseLeaf);
                 this.TheirsGet(tombstone, out var mainLeaf);
@@ -448,10 +563,10 @@ public static class KVMerge
         // ── Pass 3 — leaf value conflicts & convergent resyncs ───────────────────────
         private void DetectValueConflicts()
         {
-            foreach (var path in this.mainChanged)
+            foreach (var path in this.mainChanged.Keys)
             {
                 if (this.consumed.Contains(path)) continue;
-                if (this.CoveredByStructuralNode(path)) continue;
+                if (this.IsDecided(path)) continue;
                 if (!this.changes.TryGetValue(path, out var oursValue) || oursValue == KVValue.Tombstone)
                     continue; // overlay didn't set this leaf — handled by the incoming pass below.
 
@@ -496,7 +611,7 @@ public static class KVMerge
         // ── Pass 4 — remaining incoming scalar changes (target changed, draft untouched) ──
         private void CollectRemainingIncoming()
         {
-            foreach (var path in this.mainChanged)
+            foreach (var path in this.mainChanged.Keys)
             {
                 if (this.consumed.Contains(path)) continue;
                 if (this.changes.ContainsKey(path)) continue; // overlay touched it — already handled above.

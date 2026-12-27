@@ -1228,9 +1228,7 @@ public class RebaseTests
     public void BeginRebase_UpstreamPrefixTombstone_VsOurFieldEdit_DetectsConflict()
     {
         // Upstream drops the whole Claimant node with a single prefix tombstone, while the draft edited a
-        // field under it. The fold must expand the prefix against the base to surface the overlap at all —
-        // here as a leaf conflict (ours edit vs upstream removal). (Collapsing this to a whole-node
-        // delete/edit, as collections do, would be a further enhancement.)
+        // field under it. The fold must expand the prefix against the base to surface the overlap at all.
         var v1 = Snapshot(("Claimant/$type", "PERSON"), ("Claimant/FullName", "John"));
         var overlay = KVOverlay.Create(v1.Clone(), "editor");
         overlay.Set("Claimant/FullName", "My edit");

@@ -83,8 +83,13 @@ internal sealed class RemoveStep(KVTarget target) : IKVMigrationStep
     {
         foreach (var path in target.Resolve(source))
         {
-            if (source.ContainsUnder(path))
-                delta[path] = KVValue.Tombstone;
+            if (!source.ContainsUnder(path))
+                continue;
+
+            // What earlier steps of this migration wrote beneath the path goes too: applying a commit deletes a
+            // subtree before it writes into it, so those values would survive the deletion.
+            delta.RemoveUnder(path);
+            delta[path] = KVValue.Tombstone;
         }
     }
 }
