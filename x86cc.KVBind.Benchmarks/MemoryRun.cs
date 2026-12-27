@@ -64,6 +64,20 @@ public static class MemoryRun
         return 0;
     }
 
+    // Compacts first, so free space between objects is not counted as live.
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Critical Code Smell", "S1215:\"GC.Collect\" should not be called", Justification = "A measurement tool: the live heap after a full collection is what is being measured.")]
+    internal static long LiveBytes()
+    {
+        for (var i = 0; i < 2; i++)
+        {
+            GC.Collect(GC.MaxGeneration, GCCollectionMode.Aggressive, blocking: true, compacting: true);
+            GC.WaitForPendingFinalizers();
+        }
+
+        var info = GC.GetGCMemoryInfo(GCKind.FullBlocking);
+        return info.HeapSizeBytes - info.FragmentedBytes;
+    }
+
     private static Row Measure(string form, IAggregateModel model, KVPatchOperation[] fill, KVPatchOperation[] edits)
     {
         // The committed aggregate, as JSON: what the store holds and every measurement below loads from.
@@ -129,20 +143,6 @@ public static class MemoryRun
         var after = LiveBytes();
         GC.KeepAlive(keep);
         return Math.Max(0, after - before) / Copies;
-    }
-
-    // Compacts first, so free space between objects is not counted as live.
-    [System.Diagnostics.CodeAnalysis.SuppressMessage("Critical Code Smell", "S1215:\"GC.Collect\" should not be called", Justification = "A measurement tool: the live heap after a full collection is what is being measured.")]
-    private static long LiveBytes()
-    {
-        for (var i = 0; i < 2; i++)
-        {
-            GC.Collect(GC.MaxGeneration, GCCollectionMode.Aggressive, blocking: true, compacting: true);
-            GC.WaitForPendingFinalizers();
-        }
-
-        var info = GC.GetGCMemoryInfo(GCKind.FullBlocking);
-        return info.HeapSizeBytes - info.FragmentedBytes;
     }
 
     private static string Report(List<Row> rows)
