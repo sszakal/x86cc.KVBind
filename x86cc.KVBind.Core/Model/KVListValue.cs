@@ -14,7 +14,7 @@ internal static class KVListValue
 
     internal static TValue Copy<TValue>(TValue value)
     {
-        if (typeof(TValue).IsValueType || value is null or string) return value;
+        if (typeof(TValue).IsValueType || value is null or string or ValueType) return value;
         if (value is Array array) return (TValue)array.Clone();
         if (value is not IList) return value;
 
