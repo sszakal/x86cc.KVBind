@@ -41,6 +41,25 @@ builder.Field(x => x.Currency, f => f.AllowedValues(
     labelSelector: c => c.DisplayName));
 ```
 
+The values can be objects of one class, or each of a class of its own behind a base type or an interface, when they differ in what they do:
+
+```csharp
+public abstract class Plan
+{
+    public static readonly Plan Basic = new BasicPlan();
+    public static readonly Plan Gold = new GoldPlan();
+
+    public static IReadOnlyList<Plan> All => [Basic, Gold];
+
+    public abstract string Id { get; }
+    public abstract decimal Fee(decimal amount);
+}
+
+builder.Field(x => x.Plan, f => f.AllowedValues(Plan.All, p => p.Id));   // property type: Plan
+```
+
+Only the token is stored, and reading the field returns the declared object, so `root.Plan` is `Plan.Gold` and `root.Plan.Fee(...)` works. The token identifies the object: assigning `new GoldPlan()` is the same as assigning `Plan.Gold`. An object whose token is not declared is rejected when it is assigned.
+
 ### Components with placeholders
 
 An allowed-value **component** is an option that asks for extra input, described by a display template and typed placeholders:

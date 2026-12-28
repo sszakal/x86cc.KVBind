@@ -88,6 +88,13 @@ public abstract partial class KVNode
             {
                 // Keep unknown tokens in the draft so validation can report allowed_values.
             }
+            catch (InvalidOperationException exception)
+            {
+                var rejected = value is System.Collections.IEnumerable and not string ? "The list holds what" : $"'{value}'";
+                throw new InvalidOperationException(
+                    $"{rejected} is not an allowed value of field '{KVPath.Combine(this.GetCanonicalPath(), fieldKey)}'. {exception.Message}",
+                    exception);
+            }
         }
 
         if (KVListValue.SameValue(oldValue, storageValue)) return;

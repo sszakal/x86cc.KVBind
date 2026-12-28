@@ -1,6 +1,7 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Linq;
 using System.Text.Json;
@@ -100,11 +101,11 @@ internal sealed class KVAllowedValuesDefinition
         }
 
         return new KVAllowedValuesDefinition(
-            isAllowed: value => (value is TValue typed && valueToToken.ContainsKey(typed))
+            isAllowed: value => (value is TValue typed && TryGetToken(typed, valueToToken, tokenToValue, tokenSelector, out _))
                               || (value is TToken token && tokenToValue.ContainsKey(token)),
-            normalizeForStorage: value => value is TValue typed
-                ? valueToToken[typed]
-                : throw new InvalidOperationException("Value type mismatch for allowed values."),
+            normalizeForStorage: value => value is TValue typed && TryGetToken(typed, valueToToken, tokenToValue, tokenSelector, out var token)
+                ? token
+                : throw new InvalidOperationException("Value is not part of allowed values."),
             denormalizeFromStorage: value => value is TToken token && tokenToValue.TryGetValue(token, out var typed)
                 ? typed
                 : throw new InvalidOperationException("Stored value token is not part of allowed values."),
@@ -177,15 +178,15 @@ internal sealed class KVAllowedValuesDefinition
 
         bool IsAllowedItem(object? value)
         {
-            return (value is TElement typed && valueToToken.ContainsKey(typed))
+            return (value is TElement typed && TryGetToken(typed, valueToToken, tokenToValue, tokenSelector, out _))
                    || (TryConvertToken<TToken>(value, out var token) && tokenToValue.ContainsKey(token));
         }
 
         TToken NormalizeItem(object? value)
         {
-            if (value is TElement typed)
+            if (value is TElement typed && TryGetToken(typed, valueToToken, tokenToValue, tokenSelector, out var own))
             {
-                return valueToToken[typed];
+                return own;
             }
 
             if (TryConvertToken<TToken>(value, out var token) && tokenToValue.ContainsKey(token))
@@ -193,7 +194,7 @@ internal sealed class KVAllowedValuesDefinition
                 return token;
             }
 
-            throw new InvalidOperationException("Value type mismatch for allowed values.");
+            throw new InvalidOperationException("Value is not part of allowed values.");
         }
     }
 
@@ -276,6 +277,24 @@ internal sealed class KVAllowedValuesDefinition
         }
 
         return list;
+    }
+
+    // The token of a declared value. Another object with the same token stands for the declared one, so
+    // "new GoldPlan()" is as good as "Plan.Gold". Not for simple values, which are equal or are not: a selector may
+    // not know what to do with one that was not declared.
+    private static bool TryGetToken<TItem, TToken>(
+        TItem value,
+        Dictionary<object, TToken> valueToToken,
+        Dictionary<TToken, TItem> tokenToValue,
+        Func<TItem, TToken> tokenSelector,
+        [MaybeNullWhen(false)] out TToken token)
+        where TToken : notnull
+    {
+        if (valueToToken.TryGetValue(value!, out token)) return true;
+        if (KVFieldTypes.IsSimple(value!.GetType())) return false;
+
+        token = tokenSelector(value);
+        return token is not null && tokenToValue.ContainsKey(token);
     }
 
     // The value as T: itself, or converted losslessly (a JSON number or numeric text for a number, a member
