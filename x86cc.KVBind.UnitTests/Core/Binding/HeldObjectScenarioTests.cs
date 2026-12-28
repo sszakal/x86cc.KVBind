@@ -26,7 +26,7 @@ public class HeldObjectScenarioTests
         get
         {
             var blocks = new TheoryData<int, string>();
-            foreach (var inherited in new[] { "nothing", "values", "items" })
+            foreach (var inherited in new[] { "nothing", "values", "items", "nothing, with reactions" })
             {
                 for (var block = 0; block < 5; block++) blocks.Add(block, inherited);
             }
@@ -56,6 +56,7 @@ public class HeldObjectScenarioTests
         {
             "values" => GraphRoot.InheritingValues,
             "items" => GraphRoot.InheritingItems,
+            "nothing, with reactions" => GraphRoot.Reacting,
             _ => GraphRoot.Definition,
         };
 
@@ -80,6 +81,9 @@ public class HeldObjectScenarioTests
         private string loaded = string.Empty;
         private string[] givenTags = [];
         private List<int> givenSizes = [];
+
+        // They change more than the edit itself, and may undo it; every other rule holds.
+        private bool HasReactions => ReferenceEquals(this.definition, GraphRoot.Reacting);
 
         private bool IsChild => this.root.Model.Overlay.IsMarkedChild;
 
@@ -175,8 +179,8 @@ public class HeldObjectScenarioTests
             var changed = before.Keys.Union(after.Keys, StringComparer.Ordinal)
                 .Where(path => !string.Equals(before.GetValueOrDefault(path), after.GetValueOrDefault(path), StringComparison.Ordinal)).ToList();
             if (thrown is not null && changed.Count > 0) return $"a rejected edit changed {string.Join(", ", changed)} ({thrown.Message})";
-            if (changed.Find(path => !edit.Paths.Any(allowed => KVPath.IsSameOrDescendant(path, allowed))) is { } stray) return $"the edit also changed {stray}";
-            if (thrown is null && !isReadOnly && edit.Took?.Invoke() == false) return "the edit had no effect";
+            if (!this.HasReactions && changed.Find(path => !edit.Paths.Any(allowed => KVPath.IsSameOrDescendant(path, allowed))) is { } stray) return $"the edit also changed {stray}";
+            if (thrown is null && !isReadOnly && !this.HasReactions && edit.Took?.Invoke() == false) return "the edit had no effect";
 
             return this.CheckStored(after);
         }

@@ -556,7 +556,9 @@ internal static class KVPatchOperationRegistry
 
         // The slot was cleared above, so this is a newly born node: apply its declared defaults.
         var initialized = nestedTarget.Owner.GetActiveNestedNode(nestedTarget.Definition, nestedTarget.SlotModel);
+        nestedTarget.Owner.RecordNestedNodeBirth(nestedTarget.Definition.SubSegmentPath, oldTypeToken);
         initialized?.ApplyDefaultsRecursive();
+        if (initialized is { IsDetached: true }) return; // a reaction to a default removed or replaced it, and said so
         nestedTarget.Owner.EmitNestedNodeChange(nestedTarget.Definition.SubSegmentPath, oldTypeToken, initialized);
     }
 

@@ -164,6 +164,35 @@ public class DetachedNodeTests
             """);
     }
 
+    // Count gets its default while the item is created or reset, and the reaction to it removes the item.
+    [Fact]
+    public void ReactionThatRemovesAnItemWhileItIsBorn_LeavesNothingOfIt()
+    {
+        var root = KVRootNode.Create<GraphRoot>(KVOverlay.Create(new KVSnapshot(), "user"), GraphRoot.Reacting);
+        root.Items.Create<GraphB>("kept");
+        root.Title = "removes 1";
+
+        var created = root.Items.Create<GraphB>("created");
+        var patch = root.Patch(KVPatchOperation.Add("/Items", new KVAddPatchPayload("patched", "B")));
+        root.Items.GetById("kept")!.Name = "still here";
+        InlineSnapshot.Validate(GraphShown(root), """
+            Items/$items: kept
+            Items/kept/$type: B
+            Items/kept/Count: 1
+            Items/kept/Name: still here
+            Title: removes 1
+            """);
+
+        root.Items.GetById("kept")!.Reset();
+
+        created.Invoking(item => item.Name = "ghost").Should().Throw<InvalidOperationException>().WithMessage("*has been detached*");
+        InlineSnapshot.Validate(KVText.Of(patch.Changes), "(nothing)");
+        InlineSnapshot.Validate(GraphShown(root), "Title: removes 1");
+    }
+
+    private static SnapshotText GraphShown(GraphRoot root) =>
+        new(string.Join('\n', GraphView.Shown(root).Select(entry => $"{entry.Key}: {entry.Value}")));
+
     private static void RemoveAndAddAgain<TItem>(HeldRoot root)
         where TItem : HeldItem, new()
     {

@@ -45,5 +45,11 @@ public abstract partial class KVNode : KVNodeBase
             newNode is null ? KVChangeKind.Removed : KVChangeKind.Added);
     }
 
+    internal void RecordNestedNodeBirth(string nestedNodeKey, string? oldTypeToken) =>
+        KVChangeReactionRuntime.RecordBirth(
+            this,
+            KVPath.Combine(this.GetCanonicalPath(), nestedNodeKey),
+            string.IsNullOrWhiteSpace(oldTypeToken) ? null : oldTypeToken);
+
     private sealed record ActiveNestedNode(KVNestedNode Node, string TypeToken, KVModel Model);
 }

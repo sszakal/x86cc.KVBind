@@ -21,6 +21,7 @@ public abstract partial class KVNode
         this.Model.Overlay.ResetSubtree(this.Model.DataPath, this.ResetKeepKey);
         this.RebindCurrentContextForPatch();
         this.ApplyDefaultsRecursive();
+        if (this.isDetached) return; // a reaction to a default removed it, and said so
         KVChangeReactionRuntime.EmitReplaced(this, this.GetCanonicalPath());
     }
 }

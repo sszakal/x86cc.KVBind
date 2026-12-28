@@ -18,36 +18,43 @@ public abstract partial class KVNode
         // parentless master (no inheritance) the same members are editable and default normally.
         var hasInheritance = this.Model.Overlay.HasInheritance;
 
-        this.ApplyFieldDefaults(hasInheritance);
-        this.ApplyFieldGroupDefaults(hasInheritance);
+        // A default is a write, so a change reaction may answer it by removing or replacing this very node (or by
+        // clearing the draft). There is nothing left to fill in then.
+        var definition = this.Definition;
+        this.ApplyFieldDefaults(definition, hasInheritance);
+        this.ApplyFieldGroupDefaults(definition, hasInheritance);
 
-        foreach (var collDef in this.Definition.Collections)
+        foreach (var collDef in definition.Collections)
         {
+            if (this.isDetached) return;
             if (hasInheritance && collDef.IsInherited) continue;
             this.ApplyCollectionDefaults(collDef);
         }
 
-        foreach (var nestedDef in this.Definition.NestedNodes)
+        foreach (var nestedDef in definition.NestedNodes)
         {
+            if (this.isDetached) return;
             if (hasInheritance && nestedDef.IsInherited) continue;
             this.ApplyNestedNodeDefault(nestedDef);
         }
     }
 
-    private void ApplyFieldDefaults(bool hasInheritance)
+    private void ApplyFieldDefaults(KVNodeDefinition definition, bool hasInheritance)
     {
-        foreach (var field in this.Definition.Fields)
+        foreach (var field in definition.Fields)
         {
+            if (this.isDetached) return;
             if (hasInheritance && field.IsInherited) continue;
             if (field.HasDefault && !this.IsFieldSet(field.SubSegmentPath))
                 this.SetFieldForPatch(field.SubSegmentPath, field.DefaultValue);
         }
     }
 
-    private void ApplyFieldGroupDefaults(bool hasInheritance)
+    private void ApplyFieldGroupDefaults(KVNodeDefinition definition, bool hasInheritance)
     {
-        foreach (var nodeDef in this.Definition.Nodes)
+        foreach (var nodeDef in definition.Nodes)
         {
+            if (this.isDetached) return;
             if (hasInheritance && nodeDef.IsInherited) continue;
             nodeDef.GetChildNode(this).ApplyDefaultsRecursive();
         }
@@ -65,13 +72,16 @@ public abstract partial class KVNode
             collDef.DefaultSeed?.Invoke(collection);
             foreach (var seed in collDef.Seeds)
             {
+                if (this.isDetached) return;
                 var item = (KVCollectionItemNode)collection.Create(seed.ItemId, seed.ItemDefinition.TypeToken);
-                seed.Configure?.Invoke(item);
+                if (!item.IsDetached) seed.Configure?.Invoke(item);
             }
         }
 
+        if (this.isDetached) return;
         foreach (var itemId in collection.GetActiveItemIds().ToArray())
         {
+            if (this.isDetached) return;
             if (collection.GetById(itemId) is { } item)
                 item.ApplyDefaultsRecursive();
         }
@@ -87,7 +97,9 @@ public abstract partial class KVNode
             return; // already initialized — leave it be
 
         var nested = this.InitNestedNodeToToken(nestedDef.SubSegmentPath, nestedDef.DefaultTypeToken);
+        this.RecordNestedNodeBirth(nestedDef.SubSegmentPath, oldTypeToken: null);
         nested.ApplyDefaultsRecursive();
+        if (nested.IsDetached) return;
         this.EmitNestedNodeChange(nestedDef.SubSegmentPath, oldTypeToken: null, nested);
     }
 

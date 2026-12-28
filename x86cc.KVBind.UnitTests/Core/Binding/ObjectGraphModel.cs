@@ -13,6 +13,9 @@ public partial class GraphRoot : KVRootNode
 
     public static KVNodeDefinition InheritingItems { get; } = Build(inheritItems: true);
 
+    // With reactions that remove, reset, replace, add and clear while the edit that triggered them is still running.
+    public static KVNodeDefinition Reacting { get; } = Build(react: true);
+
     [KVBind("Title")]
     public partial string? Title { get; set; }
 
@@ -28,35 +31,53 @@ public partial class GraphRoot : KVRootNode
     [KVBind("Items")]
     public KVCollectionNode<GraphItem> Items { get; } = new();
 
-    private static KVNodeDefinition Build(bool inheritValues = false, bool inheritItems = false)
+    // The last digit of a title decides what the reaction does; likewise below.
+    public void ReactToTitle(KVChangeContext<GraphRoot> change)
+    {
+        if (change.Kind != KVChangeKind.Value) return;
+        if (this.Title?.EndsWith('3') == true) this.Clear();
+        else if (this.Title?.EndsWith('5') == true && this.Items.FirstOrDefault() is { } first) this.Items.RemoveById(first.ItemId()!);
+        else if (this.Title?.EndsWith('7') == true && this.Items.GetById("z") is null) this.Items.Create<GraphA>("z");
+        else if (this.Title?.EndsWith('9') == true) this.Discard("Items/x");
+    }
+
+    private static KVNodeDefinition Build(bool inheritValues = false, bool inheritItems = false, bool react = false)
     {
         var root = new KVBindBuilder<GraphRoot>();
+        if (react) root.OnChange(path => path.Field(x => x.Title), x => x.ReactToTitle);
+
         root.Field(x => x.Title);
-        root.Field(x => x.Tags, field => InheritIf(inheritValues, () => field.Inherited()));
+        root.Field(x => x.Tags, field => DeclareIf(inheritValues, () => field.Inherited()));
         root.Field(x => x.Sizes);
-        root.FieldGroup(x => x.Frame, frame => frame.Field(x => x.Width), options => InheritIf(inheritValues, () => options.Inherited()));
+        root.FieldGroup(x => x.Frame, frame => frame.Field(x => x.Width), options => DeclareIf(inheritValues, () => options.Inherited()));
         root.Collection(x => x.Items, items =>
         {
-            InheritIf(inheritItems, () => items.Inherited());
+            DeclareIf(inheritItems, () => items.Inherited());
             items.Item<GraphA>("A", a =>
             {
                 a.Field(x => x.Name);
+                if (react) a.OnChange(path => path.Field(x => x.Name), x => x.ReactToName);
                 a.FieldGroup(x => x.Frame, frame => frame.Field(x => x.Width));
                 a.NestedNode(x => x.Detail, detail => detail
-                    .Bind<GraphLeaf>("LEAF", leaf => leaf.Field(x => x.Text))
+                    .Bind<GraphLeaf>("LEAF", leaf =>
+                    {
+                        if (react) leaf.OnChange(path => path.Field(x => x.Text), x => x.ReactToText);
+                        leaf.Field(x => x.Text, field => DeclareIf(react, () => field.Default("born")));
+                    })
                     .Bind<GraphBox>("BOX", box => box.Collection(x => x.Things, things => things.Item<GraphThing>(thing => thing.Field(x => x.Text)))));
             });
             items.Item<GraphB>("B", b =>
             {
                 b.Field(x => x.Name);
-                b.Field(x => x.Count);
+                if (react) b.OnChange(path => path.Field(x => x.Count), x => x.ReactToCount);
+                b.Field(x => x.Count, field => DeclareIf(react, () => field.Default(1)));
             });
         });
         return root.Build();
 
-        static void InheritIf(bool inherit, Action declare)
+        static void DeclareIf(bool condition, Action declare)
         {
-            if (inherit) declare();
+            if (condition) declare();
         }
     }
 }
@@ -82,12 +103,31 @@ public partial class GraphA : GraphItem
     public partial GraphDetail? Detail { get; private set; }
 
     public void SetDetail(GraphDetail? detail) => this.Detail = detail;
+
+    public void ReactToName(KVChangeContext<GraphA> change)
+    {
+        if (change.Kind != KVChangeKind.Value) return;
+        if (this.Name?.EndsWith('1') == true) ((KVCollectionNodeBase)this.Parent!).RemoveById(this.ItemId()!);
+        else if (this.Name?.EndsWith('2') == true) this.Reset();
+        else if (this.Name?.EndsWith('3') == true) this.Detail = null;
+        else if (this.Name?.EndsWith('4') == true) this.Detail = new GraphLeaf();
+    }
 }
 
 public partial class GraphB : GraphItem
 {
     [KVBind("Count")]
     public partial int? Count { get; set; }
+
+    // Count has a default, so this also runs while the item is being created or reset.
+    public void ReactToCount(KVChangeContext<GraphB> change)
+    {
+        var items = (KVCollectionNodeBase)this.Parent!;
+        var root = (GraphRoot)items.Parent!;
+        if (change.Kind != KVChangeKind.Value) return;
+        if (root.Title?.EndsWith('1') == true) items.RemoveById(this.ItemId()!);
+        else if (root.Title?.EndsWith('2') == true) root.Clear();
+    }
 }
 
 public abstract class GraphDetail : KVNestedNode;
@@ -96,6 +136,12 @@ public partial class GraphLeaf : GraphDetail
 {
     [KVBind("Text")]
     public partial string? Text { get; set; }
+
+    // Text has a default, so this also runs while the leaf is being put into its slot.
+    public void ReactToText(KVChangeContext<GraphLeaf> change)
+    {
+        if (change.Kind == KVChangeKind.Value && this.Parent is GraphA { Name: { } name } item && name.EndsWith('6')) item.SetDetail(null);
+    }
 }
 
 public partial class GraphBox : GraphDetail

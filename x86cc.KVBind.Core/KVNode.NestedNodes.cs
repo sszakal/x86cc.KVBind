@@ -124,7 +124,9 @@ public abstract partial class KVNode
         (this.activeNestedNodes ??= new(StringComparer.Ordinal))[nestedNodeKey] = new ActiveNestedNode(value, typeDefinition.TypeToken, nestedModel);
 
         // The slot was cleared above, so this is a newly born node: apply its declared defaults, as INIT does.
+        this.RecordNestedNodeBirth(nestedNodeKey, oldTypeToken);
         value.ApplyDefaultsRecursive();
+        if (value.IsDetached) return; // a reaction to a default removed or replaced it, and said so
         this.EmitNestedNodeChange(nestedNodeKey, oldTypeToken, value);
     }
 

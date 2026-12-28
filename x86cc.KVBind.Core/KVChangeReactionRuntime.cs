@@ -14,6 +14,11 @@ internal static class KVChangeReactionRuntime
 {
     private const int MaxReactionChainLength = 16;
 
+    // Notes in the running patch's change set that something is being added, before its defaults are applied: a
+    // reaction to a default may remove it again, and the two then cancel out. Emit reports it once it is complete.
+    internal static void RecordBirth(KVNode source, string canonicalPath, object? oldTypeToken) =>
+        ResolveRoot(source).ReactionExecutionState.Recorder?.Record(canonicalPath, oldTypeToken, newValue: null, KVChangeKind.Added);
+
     internal static void Emit(KVNode source, string canonicalPath, object? oldValue, object? newValue, KVChangeKind kind)
     {
         ArgumentNullException.ThrowIfNull(source);

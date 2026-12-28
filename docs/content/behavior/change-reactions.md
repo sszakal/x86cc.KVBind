@@ -130,3 +130,5 @@ After a draft migration (`KVMigrator.RebaseDraft`), bind the draft and call `agr
 - Reaction execution state is scoped to the root aggregate, so separate edits start cleanly.
 - Writes made by reactions during a patch are part of that patch's [change set](/patching/operations#change-sets).
 - KVBind detects active reaction cycles such as `A -> B -> A` and stops a chain of more than 16 reactions, to catch runaway non-repeating chains. A total that rolls up level by level through nested items uses one reaction per level, so it works down to 16 levels.
+- A reaction may remove the object that is just being created or reset (a default value can trigger it). Nothing of the object is left then, and `Create(...)` returns it detached.
+- **A reaction that throws does not undo the edit.** The exception reaches the code that made the edit; the edit, and whatever the reactions wrote before the error, stay in the in-memory draft. As after a failed patch, do not save the draft then: load it again.

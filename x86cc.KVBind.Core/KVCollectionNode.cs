@@ -318,7 +318,9 @@ public class KVCollectionNode<TItem> : KVCollectionNodeBase, IEnumerable<TItem>
 
         // A new item is born here (code, ADD patch, seeding): materialize its declared defaults — field
         // defaults, default nested types, seeded sub-collections — before anyone observes it.
+        if (this.Parent is KVNode parentNode) KVChangeReactionRuntime.RecordBirth(parentNode, itemDataPath, oldTypeToken: null);
         item.ApplyDefaultsRecursive();
+        if (item.IsDetached) return item; // a reaction to a default removed it, and said so
         this.EmitCollectionChange(itemId, oldValue: null, newValue: item, KVChangeKind.Added);
         return item;
     }
