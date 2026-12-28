@@ -23,8 +23,11 @@ public sealed class KVValueJsonConverter : JsonConverter<KVValue>
     // enums as strings (e.g. Marten with EnumStorage.AsString) and as a number otherwise; read both.
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
     {
+        IncludeFields = true, // the items of a tuple
         Converters = { new JsonStringEnumConverter() }
     };
+
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<JsonSerializerOptions, JsonSerializerOptions> OptionsWithFields = [];
 
     // Strips ", Version=X, Culture=neutral, PublicKeyToken=X" from assembly-qualified type names.
     // Works for generic types too since the same pattern repeats for each type argument.
@@ -119,7 +122,7 @@ public sealed class KVValueJsonConverter : JsonConverter<KVValue>
         if (value.Value is null)
             writer.WriteNullValue();
         else
-            JsonSerializer.Serialize(writer, value.Value, valueType, options);
+            JsonSerializer.Serialize(writer, value.Value, valueType, KVFieldTypes.IsSimple(valueType) ? options : WithFields(options));
         writer.WriteEndObject();
     }
 
@@ -128,6 +131,10 @@ public sealed class KVValueJsonConverter : JsonConverter<KVValue>
 
     // An assembly-qualified name as it is stored.
     internal static string WithoutVersion(string assemblyQualifiedName) => VersionSuffix.Replace(assemblyQualifiedName, string.Empty);
+
+    // The items of a tuple are fields, which are left out unless the caller's options include them.
+    private static JsonSerializerOptions WithFields(JsonSerializerOptions options) =>
+        options.IncludeFields ? options : OptionsWithFields.GetValue(options, static original => new JsonSerializerOptions(original) { IncludeFields = true });
 
     private static string FullName(Type type) =>
         FullNames.GetOrAdd(type, static written => WithoutVersion(written.AssemblyQualifiedName!));

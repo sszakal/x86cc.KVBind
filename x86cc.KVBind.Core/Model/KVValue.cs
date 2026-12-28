@@ -12,7 +12,7 @@ public abstract class KVValue : IEquatable<KVValue>
     // Sentinel representing a deleted path — used instead of a separate Removed set.
     public static readonly KVValue Tombstone = new KVTombstoneValue();
 
-    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
+    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web) { IncludeFields = true };
 
     public abstract object? Value { get; }
 
@@ -73,9 +73,10 @@ public abstract class KVValue : IEquatable<KVValue>
                 return SequenceEquals(ea, (IEnumerable)b);
 
             default:
-                return a.GetType().IsValueType
+                // A record or struct may hold a list, which its own equality compares by reference.
+                return KVFieldTypes.IsSimple(a.GetType())
                     ? a.Equals(b)
-                    : JsonEquals(a, b);
+                    : a.Equals(b) || JsonEquals(a, b);
         }
     }
 
@@ -128,7 +129,7 @@ public abstract class KVValue : IEquatable<KVValue>
                 return hash.ToHashCode();
 
             default:
-                return v.GetType().IsValueType
+                return KVFieldTypes.IsSimple(v.GetType())
                     ? v.GetHashCode()
                     : JsonSerializer.Serialize(v, v.GetType(), JsonOptions).GetHashCode(StringComparison.Ordinal);
         }

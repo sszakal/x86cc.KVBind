@@ -12,6 +12,7 @@ internal static class KVPatchValueConverter
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
     {
+        IncludeFields = true, // the items of a tuple
         Converters = { new JsonStringEnumConverter() }
     };
 

@@ -166,7 +166,7 @@ public partial class CompanyIntegrationContact : IntegrationContact
 
 public sealed record MetricValue(string Name, decimal Amount);
 
-public sealed record ComplexDetails(string Code, int[] Scores, IReadOnlyList<MetricValue> Metrics);
+public sealed record ComplexDetails(string Code, IReadOnlyList<int> Scores, IReadOnlyList<MetricValue> Metrics);
 
 public sealed class IntegrationSmartStatus : IEquatable<IntegrationSmartStatus>
 {

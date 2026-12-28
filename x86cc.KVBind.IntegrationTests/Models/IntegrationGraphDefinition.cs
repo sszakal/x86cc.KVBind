@@ -23,8 +23,8 @@ public static class IntegrationGraphDefinition
         builder.Field(x => x.Duration);
         builder.Field(x => x.OptionalNumber);
         builder.Field(x => x.Tags);
-        builder.Field(x => x.Metrics);
-        builder.Field(x => x.Details);
+        builder.Field(x => x.Metrics, field => field.AllowValueObject());
+        builder.Field(x => x.Details, field => field.AllowValueObject());
         builder.Field(x => x.SmartStatus, field => field.AllowedValues(IntegrationSmartStatus.All, value => value!.Id, value => value!.Label));
         builder.Field(x => x.CompensationType, field =>
         {

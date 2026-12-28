@@ -23,6 +23,12 @@ public class KVFieldDefinition : KVDefinition
     /// </summary>
     public bool IsComputed { get; init; }
 
+    /// <summary>
+    /// Declared in the DSL via <c>AllowValueObject()</c>: the field holds a record, struct or tuple as one value.
+    /// Changes, patches and conflicts always cover all of it.
+    /// </summary>
+    public bool AllowsValueObject { get; init; }
+
     public List<KVCompiledValidationRule> ValidationRules { get; } = new();
 
     // Create-time default, materialized into the overlay by ApplyDefaults where the field is unset.

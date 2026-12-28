@@ -30,6 +30,8 @@ public class KVFieldOptionsBuilder<TValue>
 
     internal bool IsComputed { get; private set; }
 
+    internal bool AllowsValueObject { get; private set; }
+
     public KVFieldOptionsBuilder<TValue> Required()
     {
         this.IsRequired = true;
@@ -95,6 +97,14 @@ public class KVFieldOptionsBuilder<TValue>
     {
         this.IsComputed = true;
         this.IsPatchReadOnly = true;
+        return this;
+    }
+
+    // Lets the field hold a record, struct or tuple (or a list of them). It is stored, compared, patched and
+    // merged as one value, and must not be changeable in place. See KVFieldDefinition.AllowsValueObject.
+    public KVFieldOptionsBuilder<TValue> AllowValueObject()
+    {
+        this.AllowsValueObject = true;
         return this;
     }
 

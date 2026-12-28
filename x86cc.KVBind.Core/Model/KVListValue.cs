@@ -22,11 +22,11 @@ internal static class KVListValue
         return copier is null ? value : (TValue)copier.CopyOf(value);
     }
 
-    // Equal, where two lists of the same type are equal when their elements are.
+    // Equal, where two lists of the same type are equal when their elements are, and two records when their members are.
     internal static bool SameValue(object? a, object? b)
     {
         if (Equals(a, b)) return true;
-        return a is IList && b is IList && a.GetType() == b.GetType() && KVValue.StructuralEquals(a, b);
+        return a is not null && b is not null && a.GetType() == b.GetType() && !KVFieldTypes.IsSimple(a.GetType()) && KVValue.StructuralEquals(a, b);
     }
 
     private static IListCopier? CreateListCopier(Type type) =>

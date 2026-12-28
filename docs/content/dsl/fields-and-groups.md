@@ -53,7 +53,23 @@ tags[0] = "changed";   // your copy only
 root.Tags = tags;      // now it is an edit
 ```
 
-Assigning a list with the same elements in the same order is no change. Only the list is copied, not its elements: use immutable types (such as records) as elements, and no other changeable class as a field type.
+Assigning a list with the same elements in the same order is no change. Only `T[]` and `List<T>` of simple values are allowed, not lists of lists.
+
+### Records and tuples
+
+A field holds a simple value: text, a number, `bool`, a date or time, `Guid`, an enum, or a list of them. A record, struct or tuple needs `AllowValueObject()`:
+
+```csharp
+public sealed record Money(decimal Amount, string Currency);
+
+builder.Field(x => x.Price, f => f.AllowValueObject());
+```
+
+KVBind treats it as **one value**: a patch sets all of it, and two users who change different parts get one conflict. Use it for parts that only make sense together, such as an amount and its currency. Otherwise use a [field group](#field-groups) or a [nested node](/dsl/nested-nodes), whose members are edited, validated and merged separately.
+
+- It must not be changeable in place, because KVBind notices a change only when the field is assigned: `init` properties only, and `IReadOnlyList<T>` for a list inside. Change it with `root.Price = root.Price with { Amount = 12 };`.
+- Any other class, a `Dictionary` or a `HashSet` is rejected when the definition is built. A type with declared [allowed values](/dsl/allowed-values) is fine, since its token is stored.
+- Members are stored by name, so renaming one needs a migration that rewrites the values. A tuple is stored as `Item1`, `Item2`, …; prefer a record. `System.Text.Json` leaves tuple items out unless `IncludeFields` is set, which matters where your own API returns one.
 
 ## Display metadata
 

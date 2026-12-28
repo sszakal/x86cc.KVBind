@@ -34,7 +34,7 @@ public class FieldBindingTests : KVModelTestBase
             modelBuilder.Field(x => x.FloatField);
             modelBuilder.Field(x => x.DoubleField);
             modelBuilder.Field(x => x.DecimalField);
-            modelBuilder.Field(x => x.StructField);
+            modelBuilder.Field(x => x.StructField, field => field.AllowValueObject());
             modelBuilder.Field(x => x.StringField);
             modelBuilder.Field(x => x.EnumField, field => field.AllowedValues(FieldChoice.First, FieldChoice.Second, FieldChoice.Third));
             modelBuilder.Field(x => x.DateTimeField);
@@ -48,7 +48,7 @@ public class FieldBindingTests : KVModelTestBase
             modelBuilder.Field(x => x.ArrayOfStrings);
             modelBuilder.Field(x => x.ArrayOfDates);
             modelBuilder.Field(x => x.ArrayOfEnums);
-            modelBuilder.Field(x => x.ArrayOfSmartEnums);
+            modelBuilder.Field(x => x.ArrayOfSmartEnums, field => field.AllowedElementValues(SmartEnum.All, value => value.Id, value => value.Label));
         });
     }
 
@@ -97,7 +97,7 @@ public class FieldBindingTests : KVModelTestBase
             ArrayOfDates: ["2026-04-16T11:30:45Z","2026-04-15T11:31:45Z","2027-04-15T11:30:45Z"] (DateTime[])
             ArrayOfEnums: [0,2] (FieldChoice[])
             ArrayOfInts: [1,2,3] (Int32[])
-            ArrayOfSmartEnums: [{"Id":"first","Label":"First"},{"Id":"third","Label":"Third"}] (SmartEnum[])
+            ArrayOfSmartEnums: ["first","third"] (List`1)
             ArrayOfStrings: ["1","2","3"]
             BooleanField: true
             CharField: "A" (Char)
@@ -158,7 +158,7 @@ public class FieldBindingTests : KVModelTestBase
         model.Set(nameof(FieldTestModel.ArrayOfStrings), arrayOfStrings);
         model.Set(nameof(FieldTestModel.ArrayOfDates), arrayOfDates);
         model.Set(nameof(FieldTestModel.ArrayOfEnums), arrayOfEnums);
-        model.Set(nameof(FieldTestModel.ArrayOfSmartEnums), arrayOfSmartEnums);
+        model.Set(nameof(FieldTestModel.ArrayOfSmartEnums), arrayOfSmartEnums.Select(value => value.Id).ToArray());
 
         InlineSnapshot.Validate(rootNode, """
             BooleanField: true
