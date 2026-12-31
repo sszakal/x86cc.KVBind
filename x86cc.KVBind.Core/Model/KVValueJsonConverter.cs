@@ -64,7 +64,7 @@ public sealed class KVValueJsonConverter : JsonConverter<KVValue>
         KVValue? value = null;
         Utf8JsonReader skippedValue = default;
         var hasSkippedValue = false;
-        var isTombstone = false;
+        KVValue? marker = null;
 
         while (reader.Read() && reader.TokenType == JsonTokenType.PropertyName)
         {
@@ -89,18 +89,20 @@ public sealed class KVValueJsonConverter : JsonConverter<KVValue>
             }
             else
             {
-                var isTombstoneMark = reader.ValueTextEquals("$tombstone"u8);
+                KVValue? named = null;
+                if (reader.ValueTextEquals("$tombstone"u8)) named = KVValue.Tombstone;
+                else if (reader.ValueTextEquals("$replaced"u8)) named = KVValue.Replaced;
                 reader.Read();
-                isTombstone |= isTombstoneMark && reader.TokenType == JsonTokenType.True;
+                if (named is not null && reader.TokenType == JsonTokenType.True) marker = named;
                 SkipValue(ref reader);
             }
         }
 
-        if (isTombstone)
-            return KVValue.Tombstone;
+        if (marker is not null)
+            return marker;
 
         if (valueReader is null)
-            throw new JsonException("KVValue object must have a 't' or '$tombstone' property.");
+            throw new JsonException("KVValue object must have a 't', '$tombstone' or '$replaced' property.");
 
         return value ?? (hasSkippedValue ? valueReader.Read(ref skippedValue) : valueReader.Empty());
     }
@@ -108,9 +110,9 @@ public sealed class KVValueJsonConverter : JsonConverter<KVValue>
     public override void Write(Utf8JsonWriter writer, KVValue value, JsonSerializerOptions options)
     {
         writer.WriteStartObject();
-        if (value == KVValue.Tombstone)
+        if (value == KVValue.Tombstone || value == KVValue.Replaced)
         {
-            writer.WriteBoolean("$tombstone"u8, true);
+            writer.WriteBoolean(value == KVValue.Tombstone ? "$tombstone"u8 : "$replaced"u8, true);
             writer.WriteEndObject();
             return;
         }

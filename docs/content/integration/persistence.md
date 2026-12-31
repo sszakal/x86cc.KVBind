@@ -37,10 +37,18 @@ All KVBind data types serialize with `System.Text.Json` without extra configurat
 }
 ```
 
-A commit carries `CommitId`, `PreviousCommitId`, `User`, `Timestamp`, an optional `Title` and `Description` (a note for people reading the history, which your application sets before storing the commit), `MigrationToVersion` (for migration commits) and its `Changes` in the same format. In a commit or a draft, a deleted path or subtree is a tombstone:
+A commit carries `CommitId`, `PreviousCommitId`, `User`, `Timestamp`, an optional `Title` and `Description` (a note for people reading the history, which your application sets before storing the commit), `MigrationId` (for migration commits) and its `Changes` in the same format. In a commit or a draft, a deleted path or subtree is a tombstone:
 
 ```json
 "LineItems/handling": { "$tombstone": true }
+```
+
+An object that was reset, got another type, or was removed and added again has a marker at its path, followed by everything it holds now. What it held before is gone and not listed:
+
+```json
+"Claimant":             { "$replaced": true },
+"Claimant/$type":       { "t": "s", "v": "COMPANY" },
+"Claimant/CompanyName": { "t": "s", "v": "Acme" }
 ```
 
 - `t` is a short [type code](#type-codes), or the full type name (`Namespace.Type, Assembly`, without a version, so values survive package upgrades) for a type without a code.

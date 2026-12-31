@@ -33,6 +33,7 @@ internal static class KVText
     public static string Value(KVValue? value)
     {
         if (value is null) return "(none)";
+        if (value == KVValue.Replaced) return "(replaced)";
         return value == KVValue.Tombstone ? "(deleted)" : Raw(value.Value);
     }
 

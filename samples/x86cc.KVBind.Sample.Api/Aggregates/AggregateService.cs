@@ -656,6 +656,14 @@ public sealed class AggregateService(IDocumentSession session, RequestTimings ti
                 continue; // item order is structure, shown through the items themselves
             }
 
+            if (value == KVValue.Replaced)
+            {
+                // What the object held and the commit did not write again.
+                foreach (var gone in beforeSnapshot?.Data.KeysUnder(path).Where(key => !commit.Changes.ContainsKey(key) && !key.EndsWith("/$items", StringComparison.Ordinal)) ?? [])
+                    rows.Add(new AggregateChangeRow(schema.ToDisplayPath(gone), "Removed", schema.LabelValue(gone, ProjectPathValue(beforeSnapshot, beforeKeys, gone)), null));
+                continue;
+            }
+
             var before = ProjectPathValue(beforeSnapshot, beforeKeys, path);
             if (value == KVValue.Tombstone)
             {

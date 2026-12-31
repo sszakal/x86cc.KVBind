@@ -24,7 +24,7 @@ public class KVDictionaryTests
             switch (random.Next(12))
             {
                 case < 7:
-                    KVValue value = random.Next(6) == 0 ? KVValue.Tombstone : new KVValue<int>(random.Next(50));
+                    KVValue value = random.Next(12) switch { 0 => KVValue.Tombstone, 1 => KVValue.Replaced, _ => new KVValue<int>(random.Next(50)) };
                     store[path] = flat[path] = value;
                     break;
                 case 7 or 8:
@@ -50,6 +50,7 @@ public class KVDictionaryTests
             store.TryGetValue(path, out var found).Should().Be(flat.TryGetValue(path, out var expected));
             found.Should().Be(expected);
             store.Count.Should().Be(flat.Count);
+            store.CoverOf(path).Should().Be(Cover(flat, path));
         }
 
         AssertSame(store, flat);
@@ -183,6 +184,14 @@ public class KVDictionaryTests
         });
 
         AssertSame(source, expected);
+    }
+
+    private static KVDictionary.Cover Cover(Dictionary<string, KVValue> flat, string path)
+    {
+        var parts = path.Split('/');
+        var above = Enumerable.Range(1, parts.Length - 1).Select(count => flat.GetValueOrDefault(string.Join('/', parts.Take(count)))).ToList();
+        if (above.Append(flat.GetValueOrDefault(path)).Any(value => value == KVValue.Tombstone)) return KVDictionary.Cover.Deleted;
+        return above.Any(value => value == KVValue.Replaced) ? KVDictionary.Cover.Replaced : KVDictionary.Cover.None;
     }
 
     private static void AssertSame(KVDictionary store, Dictionary<string, KVValue> flat)

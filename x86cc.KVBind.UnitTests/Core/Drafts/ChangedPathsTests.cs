@@ -35,13 +35,14 @@ public class ChangedPathsTests
         var root = CommittedTree();
         var overlay = root.Model.Overlay;
         var paths = overlay.Snapshot.Data.Keys.ToHashSet(StringComparer.Ordinal);
+        var fields = paths.ToArray(); // removing an object here would leave the bound root listing it
 
         // Remembered across the edits, as a bound object does.
         var places = new Dictionary<string, (KVDictionary.Place? Draft, KVDictionary.Place? Snapshot)>(StringComparer.Ordinal);
         for (var step = 0; step < 25; step++)
         {
             Edit(root, random);
-            if (step % 5 == 0) overlay.Remove(paths.ElementAt(random.Next(paths.Count)));
+            if (step % 5 == 0) overlay.Remove(fields[random.Next(fields.Length)]);
             paths.UnionWith(overlay.Changes.Keys);
             foreach (var path in paths)
             {
@@ -74,7 +75,7 @@ public class ChangedPathsTests
         AssertSameAsFullWalk(KVRootNode.Create<ChangedRoot>(overlay, Definition), path);
     }
 
-    // The deletion is recorded on the group alone; the items beneath it are still reported.
+    // The deletion is recorded on the group alone; the fields and items beneath it are still reported.
     [Fact]
     public void AGroupRemovedInTheOverlay_ReportsTheItemsItHeld()
     {
@@ -83,7 +84,7 @@ public class ChangedPathsTests
 
         var root = KVRootNode.Create<ChangedRoot>(overlay, Definition);
 
-        Describe(root.GetAllChanges().Changes).Should().Equal("Removed Info/Notes/n1");
+        Describe(root.GetAllChanges().Changes).Should().Equal("Removed Info/Code", "Removed Info/Notes/n1");
     }
 
     [Fact]

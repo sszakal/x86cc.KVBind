@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
 using System.Linq;
 using System.Text.Json;
 
@@ -31,8 +32,8 @@ public static class KVMerge
     private const string ItemsSegment = "$items";
 
     // What one side did to an object: a collection item, a nested node or a field group. The stored changes express
-    // a deletion in several ways (a tombstone on the object, one on each of its leaves, a missing $type, an id gone
-    // from $items); only MineOf and TheirsOf know them.
+    // a deletion by a marker on the object or on one it is in, a missing $type, or an id gone from $items; only MineOf
+    // and TheirsOf know them.
     private enum Did
     {
         Nothing,
@@ -119,7 +120,7 @@ public static class KVMerge
             this.mine = ours as KVDictionary ?? new KVDictionary(ours);
             this.theirs = KVOverlay.Create(baseSnapshot, "upstream");
             this.theirs.Changes = new KVDictionary(theirs);
-            this.changedByTheirs = ExpandChanges(baseSnapshot, this.theirs.Changes);
+            this.changedByTheirs = ExpandChanges(baseSnapshot, this.theirs);
         }
 
         public KVMergeResult Run()
@@ -128,16 +129,21 @@ public static class KVMerge
             return new KVMergeResult([.. this.entries.OrderBy(entry => entry.Path, System.StringComparer.Ordinal)], this.mergedItemArrays);
         }
 
-        // Upserts that differ from the base; tombstones expanded to the base leaves they remove.
-        private static KVDictionary ExpandChanges(KVSnapshot baseSnapshot, KVDictionary changes)
+        // Upserts that differ from the base; deleted and replaced objects expanded to the base leaves that are gone.
+        private static KVDictionary ExpandChanges(KVSnapshot baseSnapshot, KVOverlay theirs)
         {
             KVValue mark = new KVValue<bool>(true);
             var changed = new KVDictionary();
-            foreach (var (path, value) in changes)
+            foreach (var (path, value) in theirs.Changes)
             {
                 if (value == KVValue.Tombstone)
                 {
                     foreach (var removed in baseSnapshot.Data.KeysUnder(path))
+                        changed[removed] = mark;
+                }
+                else if (value == KVValue.Replaced)
+                {
+                    foreach (var removed in baseSnapshot.Data.KeysUnder(path).Where(key => !theirs.TryGet(key, out _)))
                         changed[removed] = mark;
                 }
                 else if (!value.Equals(baseSnapshot.Data.GetValueOrDefault(path)))
@@ -195,7 +201,7 @@ public static class KVMerge
         {
             var typePath = KVPath.Combine(path, TypeSegment);
             var isItem = items is not null && items.Knows(name);
-            if (!isItem && !this.changedByTheirs.ContainsKey(typePath) && !this.mine.ContainsKey(typePath) && !this.mine.HasTombstone(path))
+            if (!isItem && !this.changedByTheirs.ContainsKey(typePath) && !this.TryGetMine(typePath, out _) && !this.mine.HasTombstone(path))
             {
                 // Neither side did anything to the object itself: the usual case on the way down to a change.
                 this.MergeInside(path);
@@ -261,7 +267,7 @@ public static class KVMerge
         {
             if (this.mine.HasTombstone(path)) return Did.Removed;
             if (items is not null && items.IsInBase(name) != items.IsInMine(name)) return items.IsInBase(name) ? Did.Removed : Did.Added;
-            if (!this.mine.ContainsUnder(path)) return Did.Nothing;
+            if (!this.MineTouches(path)) return Did.Nothing;
             return DidToType(items is not null, types.Base, types.Mine);
         }
 
@@ -282,9 +288,23 @@ public static class KVMerge
         // The draft's value of a leaf in an object it did not delete: null when it deleted the leaf.
         private KVValue? MineAt(string path, KVValue? before)
         {
-            if (!this.mine.TryGetValue(path, out var value)) return before;
+            if (!this.TryGetMine(path, out var value)) return before;
             return value == KVValue.Tombstone ? null : value;
         }
+
+        // The draft's change to a leaf: what it wrote there, or a deletion of what the base has. In a replaced object
+        // that is every base leaf the draft does not write again.
+        private bool TryGetMine(string path, [NotNullWhen(true)] out KVValue? value)
+        {
+            if (this.mine.TryGetValue(path, out value) && value != KVValue.Replaced) return true;
+            value = this.IsInReplaced(path) && this.baseSnapshot.Data.ContainsKey(path) ? KVValue.Tombstone : null;
+            return value is not null;
+        }
+
+        private bool MineTouches(string path) =>
+            this.mine.ContainsUnder(path) || (this.IsInReplaced(path) && this.baseSnapshot.ContainsPathOrDescendant(path));
+
+        private bool IsInReplaced(string path) => this.mine.CoverOf(path) == KVDictionary.Cover.Replaced;
 
         private bool TheirsHoldSomethingIn(string path) =>
             this.baseSnapshot.Data.KeysUnder(path).Concat(this.theirs.Changes.KeysUnder(path)).Any(key => this.theirs.TryGet(key, out _));
@@ -296,7 +316,7 @@ public static class KVMerge
         {
             var baseValue = this.baseSnapshot.Data.GetValueOrDefault(path);
             this.theirs.TryGet(path, out var theirValue);
-            if (!this.mine.TryGetValue(path, out var myValue))
+            if (!this.TryGetMine(path, out var myValue))
             {
                 this.AddIncoming(path, KVConflictKind.Incoming, baseValue, theirValue);
                 return;
@@ -346,7 +366,7 @@ public static class KVMerge
         private ItemLists? ItemsOf(string path)
         {
             var key = KVPath.Combine(path, ItemsSegment);
-            var isMineTouched = this.mine.TryGetValue(key, out var own);
+            var isMineTouched = this.TryGetMine(key, out var own);
             if (!isMineTouched && !this.changedByTheirs.ContainsKey(key)) return null;
 
             var before = this.baseSnapshot.Data.GetValueOrDefault(key);
@@ -366,11 +386,11 @@ public static class KVMerge
             {
                 var kept = items.Theirs.Where(id => items.IsInMine(id) || !items.IsInBase(id));
                 var added = items.Mine.Where(id => !items.IsInBase(id));
-                var undecided = items.Base.Where(id => !items.IsInTheirs(id) && items.IsInMine(id) && this.mine.ContainsUnder(KVPath.Combine(path, id)));
+                var undecided = items.Base.Where(id => !items.IsInTheirs(id) && items.IsInMine(id) && this.MineTouches(KVPath.Combine(path, id)));
                 merged = kept.Concat(added).Concat(undecided).Distinct(System.StringComparer.Ordinal).ToList();
             }
 
-            this.mine.TryGetValue(key, out var own);
+            this.TryGetMine(key, out var own);
 
             // A reorder in the draft that upstream's order overrides is lost. Report it.
             if (items.IsMineTouched && !isUnchangedByTheirs && LosesOrder(items.Base, items.Mine, merged))
@@ -385,9 +405,9 @@ public static class KVMerge
             }
 
             // A draft that edited the list gets the merged one instead. An untouched draft only gets it when it
-            // differs from the target's, which otherwise shows through. A deleted list that stays empty stays deleted.
+            // differs from the target's, which otherwise shows through (but not in a replaced object). A deleted list that stays empty stays deleted.
             if (own == KVValue.Tombstone && merged.Count == 0) return;
-            if (items.IsMineTouched || !merged.SequenceEqual(items.Theirs, System.StringComparer.Ordinal))
+            if (items.IsMineTouched || this.IsInReplaced(key) || !merged.SequenceEqual(items.Theirs, System.StringComparer.Ordinal))
                 this.mergedItemArrays[key] = BuildItemsValue(merged);
         }
 

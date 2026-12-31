@@ -12,6 +12,10 @@ public abstract class KVValue : IEquatable<KVValue>
     // Sentinel representing a deleted path — used instead of a separate Removed set.
     public static readonly KVValue Tombstone = new KVTombstoneValue();
 
+    // Sentinel at the path of an object (a collection item, a nested node, a field group): what the base holds beneath
+    // the path is gone, and the object is exactly what the same changes hold beneath it.
+    public static readonly KVValue Replaced = new KVReplacedValue();
+
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web) { IncludeFields = true };
 
     public abstract object? Value { get; }
@@ -144,6 +148,17 @@ public abstract class KVValue : IEquatable<KVValue>
         public override int GetHashCode() => nameof(KVTombstoneValue).GetHashCode(StringComparison.Ordinal);
 
         public override string ToString() => "(deleted)";
+    }
+
+    private sealed class KVReplacedValue : KVValue
+    {
+        public override object? Value => null;
+
+        public override bool Equals(object? obj) => obj is KVReplacedValue;
+
+        public override int GetHashCode() => nameof(KVReplacedValue).GetHashCode(StringComparison.Ordinal);
+
+        public override string ToString() => "(replaced)";
     }
 }
 

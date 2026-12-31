@@ -65,13 +65,7 @@ public class DetachedNodeTests
         box.Cover(null);
 
         AssertDetached(() => screw.Name = "ghost", () => screws.Create("ghost"));
-        InlineSnapshot.Validate(Changes(root), """
-            Items/x/Lid/$type: (deleted)
-            Items/x/Lid/Color: (deleted)
-            Items/x/Lid/Screws/$items: (deleted)
-            Items/x/Lid/Screws/s/$type: (deleted)
-            Items/x/Lid/Screws/s/Name: (deleted)
-            """);
+        InlineSnapshot.Validate(Changes(root), "Items/x/Lid: (deleted)");
     }
 
     [Fact]

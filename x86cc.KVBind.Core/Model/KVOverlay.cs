@@ -42,7 +42,8 @@ public sealed class KVOverlay
 
     public KVSnapshot Snapshot { get; private set; }
 
-    // Single dictionary: regular KVValue = change, KVValue.Tombstone = deleted path (and its descendants).
+    // Single dictionary: regular KVValue = change, KVValue.Tombstone = deleted path (and its descendants),
+    // KVValue.Replaced = an object that is exactly what the changes hold beneath it, nothing of the snapshot's.
     public KVDictionary Changes { get; set; } = new();
 
     public bool HasInheritance => this.inheritedSource is not null;
@@ -91,6 +92,11 @@ public sealed class KVOverlay
                 if (value == KVValue.Tombstone)
                 {
                     overlay.Remove(path);
+                }
+                else if (value == KVValue.Replaced)
+                {
+                    overlay.ReviveDeletedAncestor(path);
+                    overlay.ResetSubtree(path);
                 }
                 else
                 {
@@ -156,15 +162,7 @@ public sealed class KVOverlay
     public bool TryGet(string path, out KVValue? value)
     {
         if (this.inheritedSource is not null && this.IsInheritedPath(path)) return this.inheritedSource.TryGet(path, out value);
-        if (this.IsRemoved(path))
-        {
-            value = default;
-            return false;
-        }
-
-        if (this.Changes.TryGetValue(path, out value)) return true; // not tombstone since IsRemoved would have caught it
-        value = null;
-        return this.Snapshot.TryGet(path, out value);
+        return this.TryGet(path.AsSpan(), out value);
     }
 
     // Span overload: lets callers probe an assembled path without first allocating it as a string
@@ -173,22 +171,22 @@ public sealed class KVOverlay
     public bool TryGet(ReadOnlySpan<char> path, out KVValue? value)
     {
         if (this.inheritedSource is not null && this.IsInheritedPath(path)) return this.inheritedSource.TryGet(path, out value);
-        if (this.IsRemoved(path))
+        var cover = this.Changes.CoverOf(path);
+        if (cover != KVDictionary.Cover.Deleted)
         {
-            value = default;
-            return false;
+            if (this.Changes.TryGetValue(path, out value) && value != KVValue.Replaced) return true;
+            if (cover == KVDictionary.Cover.None) return this.Snapshot.TryGet(path, out value);
         }
 
-        if (this.Changes.TryGetValue(path, out value)) return true;
         value = null;
-        return this.Snapshot.TryGet(path, out value);
+        return false;
     }
 
     public bool TryGetSnapshotValue(string path, out KVValue? value) => this.Snapshot.TryGet(path, out value);
 
     public bool TryGetDraftValue(string path, out KVValue? value)
     {
-        if (this.Changes.TryGetValue(path, out value) && value != KVValue.Tombstone) return true;
+        if (this.Changes.TryGetValue(path, out value) && value != KVValue.Tombstone && value != KVValue.Replaced) return true;
         value = null;
         return false;
     }
@@ -197,10 +195,16 @@ public sealed class KVOverlay
     public bool HasRemovedPath(string path) =>
         this.Changes.TryGetValue(path, out var v) && v == KVValue.Tombstone;
 
-    // True if path or any ancestor has a tombstone.
+    // True if the draft deleted what the path held: the path or an ancestor has a tombstone, or an ancestor was
+    // replaced and the draft holds nothing here.
     public bool IsRemoved(string path) => this.IsRemoved(path.AsSpan());
 
-    public bool IsRemoved(ReadOnlySpan<char> path) => this.Changes.IsDeleted(path);
+    public bool IsRemoved(ReadOnlySpan<char> path) => this.Changes.CoverOf(path) switch
+    {
+        KVDictionary.Cover.Deleted => true,
+        KVDictionary.Cover.Replaced => !this.Changes.ContainsUnder(path.ToString()),
+        _ => false,
+    };
 
     // Remove a direct tombstone at this path (un-delete without touching descendants).
     public void RestorePath(string path)
@@ -209,32 +213,29 @@ public sealed class KVOverlay
             this.Changes.Remove(path);
     }
 
-    // Un-delete a tombstoned path as an empty subtree: the direct tombstone is lifted and every snapshot
-    // key beneath it is tombstoned individually, so re-creating the path never resurrects old values.
+    // Un-delete a tombstoned path as an empty object, so re-creating the path never resurrects old values.
     public void ReviveRemovedPath(string path)
     {
         if (!this.Changes.TryGetValue(path, out var v) || v != KVValue.Tombstone) return;
 
         this.Changes.Remove(path);
-        foreach (var key in this.Snapshot.Data.KeysUnder(path))
-            this.Changes[key] = KVValue.Tombstone;
+        this.MarkReplaced(path);
     }
 
-    // Wipes a subtree back to "nothing stored", keeping `keepKey` (e.g. a $type discriminator): draft
-    // entries under the path are dropped and every snapshot key under it is tombstoned individually. The
-    // path itself stays live, so a fresh object can be written into it in place.
+    // Wipes an object back to "nothing stored", keeping `keepKey` (e.g. a $type discriminator): the draft's
+    // entries under the path are dropped and what the snapshot holds there is marked as replaced. The path
+    // itself stays live, so a fresh object can be written into it in place.
     public void ResetSubtree(string path, string? keepKey = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
         this.GuardWritable(path);
 
-        this.Changes.RemoveUnder(path, keepKey);
+        KVValue? kept = null;
+        if (keepKey is not null) this.TryGet(keepKey, out kept);
 
-        foreach (var key in this.Snapshot.Data.KeysUnder(path))
-        {
-            if (!string.Equals(key, keepKey, StringComparison.Ordinal))
-                this.Changes[key] = KVValue.Tombstone;
-        }
+        this.Changes.RemoveUnder(path);
+        this.MarkReplaced(path);
+        if (kept is not null) this.Changes[keepKey!] = kept;
     }
 
     public void Set(string path, KVValue value)
@@ -249,7 +250,7 @@ public sealed class KVOverlay
         var hadValue = this.Changes.ContainsUnder(path) || this.Snapshot.ContainsPathOrDescendant(path);
 
         this.Changes.RemoveUnder(path);
-        this.Changes[path] = KVValue.Tombstone;
+        if (!this.IsInReplaced(path)) this.Changes[path] = KVValue.Tombstone; // in a replaced object it is gone already
         return hadValue;
     }
 
@@ -424,15 +425,16 @@ public sealed class KVOverlay
 
         if (this.Changes.Count > 0)
         {
-            if (parent.Length > 0 && this.IsRemoved(parent))
+            var cover = parent.Length > 0 ? this.Changes.CoverOf(parent, orSelf: true) : KVDictionary.Cover.None;
+            if (cover != KVDictionary.Cover.Deleted && this.Changes.TryGetValue(parent, field, ref draftPlace, out value))
             {
+                if (value != KVValue.Tombstone && value != KVValue.Replaced) return true;
                 value = null;
                 return false;
             }
 
-            if (this.Changes.TryGetValue(parent, field, ref draftPlace, out value))
+            if (cover != KVDictionary.Cover.None)
             {
-                if (value != KVValue.Tombstone) return true;
                 value = null;
                 return false;
             }
@@ -453,7 +455,7 @@ public sealed class KVOverlay
             return null;
         }
 
-        this.Changes.RemoveUnder(normalized);
+        this.ShowThrough(normalized, this.Snapshot);
 
         return this.RevertItemMembership(normalized);
     }
@@ -480,6 +482,26 @@ public sealed class KVOverlay
 
         for (var slash = path.IndexOf('/'); slash >= 0; slash = path.IndexOf('/', slash + 1))
             this.ReviveRemovedPath(path[..slash]);
+    }
+
+    private bool IsInReplaced(string path) => this.Changes.CoverOf(path) == KVDictionary.Cover.Replaced;
+
+    // Marks an object the draft holds nothing in, so that nothing of the snapshot's shows there. Not needed where
+    // the snapshot has nothing, nor in an object that is replaced itself.
+    private void MarkReplaced(string path)
+    {
+        if (!this.IsInReplaced(path) && this.Snapshot.ContainsPathOrDescendant(path)) this.Changes[path] = KVValue.Replaced;
+    }
+
+    // Drops the draft's changes at and beneath a path, so that it reads as the source, the snapshot under the draft
+    // (or the one a rebase puts there). In a replaced object the source does not show through and is written instead.
+    private void ShowThrough(string path, KVSnapshot source)
+    {
+        this.Changes.RemoveUnder(path);
+        if (!this.IsInReplaced(path)) return;
+
+        foreach (var key in source.Data.KeysUnder(path))
+            this.Changes[key] = source.Data[key];
     }
 
     // Entries on computed fields are recalculated, not chosen. A field is found through the $type of the
@@ -511,9 +533,17 @@ public sealed class KVOverlay
     // tombstones for paths the base has nothing at or under. Makes a net-zero fold canonical (empty).
     private void NormalizeAgainstBase()
     {
+        // A replaced object that writes every path the base had there hides nothing.
+        foreach (var path in this.Changes.Where(change => change.Value == KVValue.Replaced).Select(change => change.Key).ToList())
+        {
+            if (this.Snapshot.Data.KeysUnder(path).All(this.Changes.ContainsKey)) this.Changes.Remove(path);
+        }
+
         foreach (var key in this.Changes.Keys.ToList())
         {
             var value = this.Changes[key];
+            if (value == KVValue.Replaced || this.IsInReplaced(key)) continue; // states the whole object
+
             if (value == KVValue.Tombstone)
             {
                 if (!this.Snapshot.ContainsPathOrDescendant(key))
@@ -529,10 +559,10 @@ public sealed class KVOverlay
     }
 
     // Deleting something the base does not have (an item this draft added itself, or one that upstream deleted too)
-    // is no change, and in a rebase it would hide what upstream put at the same path.
+    // is no change, and in a rebase it would hide what upstream put at the same path. The same goes for replacing it.
     private void DropDeletionsOfNothing()
     {
-        foreach (var path in this.Changes.Where(change => change.Value == KVValue.Tombstone && !this.Snapshot.ContainsPathOrDescendant(change.Key)).Select(change => change.Key).ToList())
+        foreach (var path in this.Changes.Where(change => (change.Value == KVValue.Tombstone || change.Value == KVValue.Replaced) && !this.Snapshot.ContainsPathOrDescendant(change.Key)).Select(change => change.Key).ToList())
             this.Changes.Remove(path);
     }
 
@@ -555,6 +585,8 @@ public sealed class KVOverlay
 
     private bool IsInReplacedObject(string path)
     {
+        if (this.IsInReplaced(path)) return true;
+
         for (var slash = path.LastIndexOf('/'); slash > 0; slash = path.LastIndexOf('/', slash - 1))
         {
             var parent = path[..slash];
@@ -574,7 +606,7 @@ public sealed class KVOverlay
         {
             // Converged: the target already holds the value both sides wrote, so the draft's copy is redundant.
             // Computed: the target's value shows through until the bound draft recalculates it.
-            this.RemoveChangesUnder(conflict.Path);
+            this.ShowThrough(conflict.Path, this.RebaseTarget!);
             return;
         }
 
@@ -593,7 +625,7 @@ public sealed class KVOverlay
         switch (conflict.Resolution)
         {
             case KVConflictResolution.Theirs: // accept — let the target show through after the swap.
-                this.RemoveChangesUnder(conflict.Path);
+                this.ShowThrough(conflict.Path, this.RebaseTarget!);
                 break;
 
             case KVConflictResolution.Ours: // reject — pin the pre-rebase (base) state as a counter-edit.
@@ -622,7 +654,7 @@ public sealed class KVOverlay
 
             case KVConflictResolution.Theirs:
                 // Drop the draft's change(s) under this path so the target value shows through after the swap.
-                this.RemoveChangesUnder(conflict.Path);
+                this.ShowThrough(conflict.Path, this.RebaseTarget!);
 
                 // For item-level DeleteEdit, also sync the $items membership array.
                 if (conflict.Kind == KVConflictKind.DeleteEdit)
@@ -652,7 +684,8 @@ public sealed class KVOverlay
         }
 
         var itemsPath = KVPath.Combine(itemPath[..slash], "$items");
-        if (!this.Changes.TryGetValue(itemsPath, out var draftItems) || draftItems == KVValue.Tombstone)
+        var isInReplaced = this.IsInReplaced(itemsPath);
+        if ((!this.Changes.TryGetValue(itemsPath, out var draftItems) && !isInReplaced) || draftItems == KVValue.Tombstone)
         {
             return null; // the draft did not change this collection's membership
         }
@@ -696,15 +729,13 @@ public sealed class KVOverlay
             return null; // only edited: it keeps its place
         }
 
-        if (current.SequenceEqual(committed, StringComparer.Ordinal))
+        if (!isInReplaced && current.SequenceEqual(committed, StringComparer.Ordinal))
             this.Changes.Remove(itemsPath);
         else
             this.Changes[itemsPath] = KVMerge.BuildItemsValue(current);
 
         return reverted;
     }
-
-    private void RemoveChangesUnder(string path) => this.Changes.RemoveUnder(path);
 
     // Replace the whole subtree with ours, i.e. with the draft's pre-rebase view of it: the draft's own
     // changes stay, base leaves the draft left untouched are pinned where the target differs, and any
@@ -720,23 +751,25 @@ public sealed class KVOverlay
     // Writes the base over the target under a subtree: base leaves that differ from the target are pinned,
     // target-only leaves tombstoned. Without keepDraft the draft's changes there are dropped first. With it
     // they stay, and every leaf the draft decided is skipped: one it set, or one it deleted (itself or through
-    // a deleted ancestor, e.g. a removed collection item, whose tombstone already covers it).
+    // a deleted or replaced ancestor, whose marker already covers it).
     private void PinBaseSubtree(string path, bool keepDraft)
     {
         if (!keepDraft)
         {
-            this.RemoveChangesUnder(path);
+            this.Changes.RemoveUnder(path);
         }
 
+        var isInReplaced = this.IsInReplaced(path); // the target will not show there either
         bool DraftDecided(string key) => keepDraft && (this.Changes.ContainsKey(key) || this.IsRemoved(key));
 
         foreach (var key in this.Snapshot.Data.KeysUnder(path).Where(k => !DraftDecided(k)).ToList())
         {
             this.RebaseTarget!.Data.TryGetValue(key, out var targetValue);
-            if (!KVMerge.ValueEquals(this.Snapshot.Data[key], targetValue))
+            if (isInReplaced || !KVMerge.ValueEquals(this.Snapshot.Data[key], targetValue))
                 this.Changes[key] = this.Snapshot.Data[key]; // differs from target — pin base value.
         }
 
+        if (isInReplaced) return;
         foreach (var key in this.RebaseTarget!.Data.KeysUnder(path).Where(k => !this.Snapshot.Data.ContainsKey(k) && !DraftDecided(k)).ToList())
         {
             this.Changes[key] = KVValue.Tombstone; // target-only leaf — remove it so base (absence) wins.
@@ -752,8 +785,9 @@ public sealed class KVOverlay
         var itemsPath = KVPath.Combine(parentPath, "$items");
         var itemId = KVMerge.LastSegment(conflict.Path);
 
-        // No draft entry means the merge left membership to the target, so start the repair from the target's.
-        if (!this.Changes.TryGetValue(itemsPath, out var currentItems))
+        // No draft entry means the merge left membership to the target, so start the repair from the target's. In a
+        // replaced object it means an empty list.
+        if (!this.Changes.TryGetValue(itemsPath, out var currentItems) && !this.IsInReplaced(itemsPath))
             this.RebaseTarget!.Data.TryGetValue(itemsPath, out currentItems);
         var ids = KVMerge.ExtractItemIds(currentItems);
 
@@ -785,7 +819,9 @@ public sealed class KVOverlay
         var itemsPath = KVPath.Combine(parentPath, "$items");
         var itemId = KVMerge.LastSegment(conflict.Path);
 
-        if (!this.Changes.TryGetValue(itemsPath, out var currentItems))
+        // Without a draft entry the target's list shows through, or the path is no item at all. In a replaced object
+        // it means that the list the snapshot had is empty.
+        if (!this.Changes.TryGetValue(itemsPath, out var currentItems) && !(this.IsInReplaced(itemsPath) && this.Snapshot.Data.ContainsKey(itemsPath)))
             return;
 
         var ids = KVMerge.ExtractItemIds(currentItems);

@@ -17,6 +17,4 @@ public abstract class KVNestedNode : KVNode
     internal static string? GetItemType(KVModel model) => model.Get<string?>(TypeKey);
 
     internal static void SetItemType(KVModel model, string typeToken) => model.Set(TypeKey, typeToken);
-
-    internal static void ClearItemType(KVModel model) => model.Remove(TypeKey);
 }

@@ -121,12 +121,13 @@ public class KVValueJsonConverterTests
     [Fact]
     public void Tombstones_ReadBackBetweenOtherValues()
     {
-        KVDictionary data = new() { ["a"] = "x", ["b"] = KVValue.Tombstone, ["c"] = new KVValue<int>(1) };
+        KVDictionary data = new() { ["a"] = "x", ["b"] = KVValue.Tombstone, ["d"] = KVValue.Replaced, ["c"] = new KVValue<int>(1) };
 
         var read = JsonSerializer.Deserialize<KVDictionary>(JsonSerializer.Serialize(data))!;
 
         read["a"].Value.Should().Be("x");
         read["b"].Should().BeSameAs(KVValue.Tombstone);
+        read["d"].Should().BeSameAs(KVValue.Replaced);
         read["c"].Value.Should().Be(1);
     }
 

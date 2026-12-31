@@ -140,7 +140,7 @@ public class ExhaustiveRebaseTests
 
         committed.Data["Items/y/Name"].Value.Should().Be("0", "it is the name y already had");
         var commit = root.CreateCommit(DateTimeOffset.UtcNow);
-        RebaseScenarios.Describe(commit.Changes).Should().Be("Items/$items=[x y], Items/y/$type=A, Items/y/Name=0, Items/y/Size=X");
+        RebaseScenarios.Describe(commit.Changes).Should().Be("Items/$items=[x y], Items/y=R, Items/y/$type=A, Items/y/Name=0");
     }
 
     // Every draft by itself: consistent, stored and read back unchanged, and committed as shown.

@@ -110,6 +110,8 @@ The merge walks down the aggregate once. For every collection item and nested no
 
 ¹ When both sides gave it the same type; with different types it is a conflict.
 
+A draft that reset, re-typed or re-added an object states everything the object holds. A field in it whose reset was discarded therefore counts as the draft's own value: if upstream changed that field too, it is a `Value` conflict, not an incoming change.
+
 "Go deeper" merges its fields and the objects in it, by the same table. Everything else is one entry for the whole object, so entries never overlap. An item removed and added again under the same id with the same type counts as edited.
 
 ### Resolutions

@@ -38,7 +38,7 @@ internal static class KVDeltaComputer
             var absPath = KVPath.Combine(node.Model.DataPath, field.SubSegmentPath);
             var canonPath = KVPath.Combine(nodePath, field.SubSegmentPath);
 
-            if (overlay.HasRemovedPath(absPath))
+            if (overlay.IsRemoved(absPath))
             {
                 if (overlay.TryGetSnapshotValue(absPath, out _))
                     deltas.Add(new KVChangeDelta(canonPath, KVChangeDeltaType.Removed));
@@ -97,7 +97,7 @@ internal static class KVDeltaComputer
             else
             {
                 var typeAbsPath = KVPath.Combine(slotModel.DataPath, KVNestedNode.TypeKey);
-                if (node.Model.Overlay.HasRemovedPath(typeAbsPath) && node.Model.Overlay.TryGetSnapshotValue(typeAbsPath, out _))
+                if (node.Model.Overlay.IsRemoved(typeAbsPath) && node.Model.Overlay.TryGetSnapshotValue(typeAbsPath, out _))
                     deltas.Add(new KVChangeDelta(nestedPath, KVChangeDeltaType.Removed));
             }
         }
@@ -114,7 +114,7 @@ internal static class KVDeltaComputer
         delta = default!;
         var typePath = KVPath.Combine(nodePath, KVNestedNode.TypeKey);
 
-        if (model.Overlay.HasRemovedPath(typePath))
+        if (model.Overlay.IsRemoved(typePath))
         {
             if (!model.Overlay.TryGetSnapshotValue(typePath, out _)) return false;
             delta = new KVChangeDelta(nodePath, KVChangeDeltaType.Removed);

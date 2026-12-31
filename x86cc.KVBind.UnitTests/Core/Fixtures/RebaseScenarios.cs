@@ -87,6 +87,7 @@ internal static class RebaseScenarios
     {
         if (value is null) return "nothing";
         if (value == KVValue.Tombstone) return "X";
+        if (value == KVValue.Replaced) return "R";
         return value.Value is IEnumerable list and not string ? $"[{string.Join(' ', list.Cast<object>())}]" : $"{value.Value}";
     }
 

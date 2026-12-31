@@ -26,8 +26,8 @@ public sealed class KVDictionary : IDictionary<string, KVValue>, IReadOnlyDictio
     // Marks the nodes only this dictionary uses, which it may change in place.
     private object owner = new();
 
-    // How many entries are tombstones: with none, nothing can be hidden by a deleted ancestor.
-    private int tombstones;
+    // How many entries are tombstones or replaced objects: with none, nothing can be hidden by an ancestor.
+    private int markers;
 
     // Changes whenever a path may lead to another node, so that a remembered node (Place) is looked up again.
     private int version;
@@ -45,7 +45,7 @@ public sealed class KVDictionary : IDictionary<string, KVValue>, IReadOnlyDictio
         {
             other.owner = new object(); // from now on neither side owns the shared nodes
             this.root = other.root;
-            this.tombstones = other.tombstones;
+            this.markers = other.markers;
             this.Count = other.Count;
             return;
         }
@@ -55,6 +55,14 @@ public sealed class KVDictionary : IDictionary<string, KVValue>, IReadOnlyDictio
         {
             this.Add(path, value);
         }
+    }
+
+    /// <summary>What a path's ancestors in a change-set say about the base's value there (see <see cref="CoverOf"/>).</summary>
+    internal enum Cover
+    {
+        None, // it shows through
+        Replaced, // it is gone, but the changes may hold a new value there
+        Deleted, // nothing is there
     }
 
     public int Count { get; private set; }
@@ -121,7 +129,7 @@ public sealed class KVDictionary : IDictionary<string, KVValue>, IReadOnlyDictio
             return false;
         }
 
-        this.Forget(1, value == KVValue.Tombstone ? 1 : 0);
+        this.Forget(1, IsMarker(value) ? 1 : 0);
         this.RemoveFrom(this.WritableRoot(), key, subtree: false);
         return true;
     }
@@ -130,7 +138,7 @@ public sealed class KVDictionary : IDictionary<string, KVValue>, IReadOnlyDictio
     {
         this.root = new Node(this.owner);
         this.Count = 0;
-        this.tombstones = 0;
+        this.markers = 0;
         this.version++;
         this.modifications++;
     }
@@ -229,8 +237,8 @@ public sealed class KVDictionary : IDictionary<string, KVValue>, IReadOnlyDictio
             this.modifications++;
         }
 
-        if (replaced == KVValue.Tombstone) this.tombstones--;
-        if (value == KVValue.Tombstone) this.tombstones++;
+        if (IsMarker(replaced)) this.markers--;
+        if (IsMarker(value)) this.markers++;
     }
 
     // A field by its parent path (empty for a root field) and name. The place of the parent is remembered in
@@ -261,14 +269,16 @@ public sealed class KVDictionary : IDictionary<string, KVValue>, IReadOnlyDictio
         return (values, objects);
     }
 
-    internal bool HasTombstone(string path) => this.tombstones > 0 && this.TryGetValue(path, out var value) && value == KVValue.Tombstone;
+    internal bool HasTombstone(string path) => this.markers > 0 && this.TryGetValue(path, out var value) && value == KVValue.Tombstone;
 
-    // Whether the path or one of its ancestors holds a tombstone.
-    internal bool IsDeleted(ReadOnlySpan<char> path)
+    // What the markers on the way to a path say about the base beneath them: Deleted when the path or an ancestor holds a
+    // tombstone, Replaced when an ancestor (with orSelf also the path itself) is a replaced object.
+    internal Cover CoverOf(ReadOnlySpan<char> path, bool orSelf = false)
     {
-        if (this.tombstones == 0)
+        var cover = Cover.None;
+        if (this.markers == 0)
         {
-            return false;
+            return cover;
         }
 
         var node = this.root;
@@ -276,15 +286,10 @@ public sealed class KVDictionary : IDictionary<string, KVValue>, IReadOnlyDictio
         {
             var slash = path.IndexOf('/');
             var segment = slash < 0 ? path : path[..slash];
-            if (node.Values.Find(segment) == KVValue.Tombstone)
-            {
-                return true;
-            }
-
-            if (slash < 0 || node.Children.Find(segment) is not { } child)
-            {
-                return false;
-            }
+            var value = node.Values.Find(segment);
+            if (value == KVValue.Tombstone) return Cover.Deleted;
+            if (value == KVValue.Replaced && (slash >= 0 || orSelf)) cover = Cover.Replaced;
+            if (slash < 0 || node.Children.Find(segment) is not { } child) return cover;
 
             node = child;
             path = path[(slash + 1)..];
@@ -329,13 +334,15 @@ public sealed class KVDictionary : IDictionary<string, KVValue>, IReadOnlyDictio
         }
     }
 
-    private static (int Entries, int Tombstones) Tally(Node node)
+    private static bool IsMarker(KVValue? value) => value == KVValue.Tombstone || value == KVValue.Replaced;
+
+    private static (int Entries, int Markers) Tally(Node node)
     {
         var entries = node.Values.Count;
         var deleted = 0;
         foreach (var entry in node.Values)
         {
-            if (entry.Item == KVValue.Tombstone) deleted++;
+            if (IsMarker(entry.Item)) deleted++;
         }
 
         foreach (var child in node.Children)
@@ -443,7 +450,7 @@ public sealed class KVDictionary : IDictionary<string, KVValue>, IReadOnlyDictio
     {
         this.modifications++;
         this.Count -= entries;
-        this.tombstones -= deleted;
+        this.markers -= deleted;
     }
 
     /// <summary>Where a parent path leads in one dictionary; immutable, so it can be replaced while it is read.</summary>

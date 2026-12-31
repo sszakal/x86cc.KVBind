@@ -22,6 +22,7 @@ public sealed class KVCommit
     // even if Changes is empty. Null for every other commit.
     public string? MigrationId { get; set; }
 
-    // Regular KVValue = upsert; KVValue.Tombstone = delete this path and its descendants.
+    // Regular KVValue = upsert; KVValue.Tombstone = delete this path and its descendants;
+    // KVValue.Replaced = delete what the object at this path held; what it holds now is beneath it in Changes.
     public KVDictionary Changes { get; set; } = new();
 }

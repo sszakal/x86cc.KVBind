@@ -566,8 +566,7 @@ internal static class KVPatchOperationRegistry
     {
         var nestedTarget = (KVNestedNodePatchTarget)target;
         var oldTypeToken = KVNestedNode.GetItemType(nestedTarget.SlotModel);
-        KVNode.ClearNestedNodeModelForPatch(nestedTarget.SlotModel);
-        KVNestedNode.ClearItemType(nestedTarget.SlotModel);
+        nestedTarget.SlotModel.Overlay.Remove(nestedTarget.SlotModel.DataPath);
         nestedTarget.Owner.DetachNestedNodeForPatch(nestedTarget.Definition.SubSegmentPath);
         nestedTarget.Owner.RebindCurrentContextForPatch();
         nestedTarget.Owner.EmitNestedNodeChange(nestedTarget.Definition.SubSegmentPath, oldTypeToken, newNode: null);

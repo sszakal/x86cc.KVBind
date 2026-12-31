@@ -41,6 +41,7 @@ public abstract partial class KVNode
         var definition = this.GetNestedNodeDefinition(nestedNodeKey);
         var nestedModel = this.GetNestedNodeModel(nestedNodeKey);
         this.DetachActiveNestedNode(nestedNodeKey);
+        nestedModel.Overlay.ReviveRemovedPath(nestedModel.DataPath); // dropped before in this draft
 
         var typeDefinition = definition.GetTypeDefinition(token);
         var node = (KVNestedNode)Activator.CreateInstance(typeDefinition.ModelType)!;
@@ -109,16 +110,18 @@ public abstract partial class KVNode
         }
 
         var oldTypeToken = KVNestedNode.GetItemType(nestedModel);
-        ClearNestedNodeModel(nestedModel);
-        this.DetachActiveNestedNode(nestedNodeKey);
 
+        // The store first: it rejects a change to an inherited node, which must then stay as it is.
         if (value is null || typeDefinition is null)
         {
-            KVNestedNode.ClearItemType(nestedModel);
+            nestedModel.Overlay.Remove(nestedModel.DataPath);
+            this.DetachActiveNestedNode(nestedNodeKey);
             this.EmitNestedNodeChange(nestedNodeKey, oldTypeToken, newNode: null);
             return;
         }
 
+        ClearNestedNodeModel(nestedModel);
+        this.DetachActiveNestedNode(nestedNodeKey);
         KVNestedNode.SetItemType(nestedModel, typeDefinition.TypeToken);
         value.BindRuntime(nestedModel, typeDefinition.NodeDefinition, this);
         (this.activeNestedNodes ??= new(StringComparer.Ordinal))[nestedNodeKey] = new ActiveNestedNode(value, typeDefinition.TypeToken, nestedModel);
@@ -132,9 +135,7 @@ public abstract partial class KVNode
 
     private static void ClearNestedNodeModel(KVModel nestedModel)
     {
-        // Everything stored under the slot except its $type discriminator, in one pass over the keys: draft
-        // entries are dropped and snapshot entries tombstoned. (Removing key by key rescanned every key per
-        // removal, which made dropping a large subtree quadratic.)
+        // Everything stored under the slot except its $type discriminator.
         var prefix = nestedModel.DataPath;
         nestedModel.Overlay.ResetSubtree(prefix, keepKey: KVPath.Combine(prefix, KVNestedNode.TypeKey));
     }

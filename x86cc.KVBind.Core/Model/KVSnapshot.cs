@@ -75,7 +75,8 @@ public sealed class KVSnapshot
 
         foreach (var (path, value) in commit.Changes)
         {
-            if (value == KVValue.Tombstone)
+            // An object's marker comes before what is written beneath it (see KVDictionary.Enumerate).
+            if (value == KVValue.Tombstone || value == KVValue.Replaced)
                 this.Data.RemoveUnder(path);
             else
                 this.Data[path] = value;
