@@ -129,10 +129,12 @@ public class RandomMigrationTests
     }
 
     private static List<KVMigration> RandomMigrations(Random random) =>
-        [.. Enumerable.Range(1, random.Next(1, 4)).Select(version => KVMigration.Define($"v{version}", steps =>
-        {
-            for (var count = random.Next(1, 4); count > 0; count--) AddStep(steps, random.Next(10), version);
-        }))];
+        [.. Enumerable.Range(1, random.Next(1, 4)).Select(version => KVMigration.Define($"v{version}", steps => AddSteps(steps, random, version)))];
+
+    private static void AddSteps(KVMigrationBuilder steps, Random random, int version)
+    {
+        for (var count = random.Next(1, 4); count > 0; count--) AddStep(steps, random.Next(10), version);
+    }
 
     private static void AddStep(KVMigrationBuilder steps, int kind, int version)
     {

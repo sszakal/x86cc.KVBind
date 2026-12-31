@@ -63,15 +63,21 @@ public sealed class KVDictionary : IDictionary<string, KVValue>, IReadOnlyDictio
 
     public IEnumerable<KVValue> Values => this.Select(entry => entry.Value);
 
+    [SuppressMessage("Major Code Smell", "S2365:Properties should not make collection or array copies", Justification = "Required by IDictionary; Keys and Values do not copy.")]
     ICollection<string> IDictionary<string, KVValue>.Keys => [.. this.Keys];
 
+    [SuppressMessage("Major Code Smell", "S2365:Properties should not make collection or array copies", Justification = "Required by IDictionary; Keys and Values do not copy.")]
     ICollection<KVValue> IDictionary<string, KVValue>.Values => [.. this.Values];
 
     bool ICollection<KeyValuePair<string, KVValue>>.IsReadOnly => false;
 
     public KVValue this[string key]
     {
-        get => this.TryGetValue(key, out var value) ? value : throw new KeyNotFoundException($"The path '{key}' holds no value.");
+        get
+        {
+            return this.TryGetValue(key, out var value) ? value : throw new KeyNotFoundException($"The path '{key}' holds no value.");
+        }
+
         set
         {
             ArgumentNullException.ThrowIfNull(key);

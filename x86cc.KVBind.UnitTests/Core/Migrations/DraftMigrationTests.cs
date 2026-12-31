@@ -560,8 +560,8 @@ public class DraftMigrationTests
     {
         var snapshot = ShelterV1();
 
-        KVMigrator.Migrate(snapshot, [KVMigration.Define("v2", m => m.Backfill(
-            KVTarget.Root.Seg("Kennels").AnyItem().Seg("Occupant").Seg("Vaccinated"), _ => true))]);
+        var vaccinated = KVTarget.Root.Seg("Kennels").AnyItem().Seg("Occupant").Seg("Vaccinated");
+        KVMigrator.Migrate(snapshot, [KVMigration.Define("v2", m => m.Backfill(vaccinated, _ => true))]);
 
         snapshot.Data.Keys.Should().NotContain(key => key.StartsWith("Kennels/$items/"));
         snapshot.Data["Kennels/k1/Occupant/Vaccinated"].Value.Should().Be(true);

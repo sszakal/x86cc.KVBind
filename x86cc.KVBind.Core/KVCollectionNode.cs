@@ -86,12 +86,19 @@ public class KVCollectionNode<TItem> : KVCollectionNodeBase, IEnumerable<TItem>
         {
             var itemModel = model.CreateChildModel(itemId);
             var itemDefinition = this.ResolveItemDefinition(itemModel, itemId);
-            var item = previous is not null
-                       && previous.TryGetValue(itemId, out var existing)
-                       && ReferenceEquals(existing.Definition, itemDefinition.NodeDefinition)
-                       && previous.Remove(itemId)
-                ? existing
-                : (TItem)Activator.CreateInstance(itemDefinition.ModelType)!;
+            TItem item;
+            if (previous is not null
+                && previous.TryGetValue(itemId, out var existing)
+                && ReferenceEquals(existing.Definition, itemDefinition.NodeDefinition)
+                && previous.Remove(itemId))
+            {
+                item = existing;
+            }
+            else
+            {
+                item = (TItem)Activator.CreateInstance(itemDefinition.ModelType)!;
+            }
+
             item.BindRuntime(itemModel, itemDefinition.NodeDefinition, this);
 
             this.items[itemId] = item;

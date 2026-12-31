@@ -4,25 +4,6 @@ using x86cc.KVBind.Core.Model;
 
 namespace x86cc.KVBind.Core.Migrations;
 
-internal static class KVMigrationPaths
-{
-    public static string Parent(string path)
-    {
-        var slash = path.LastIndexOf('/');
-        return slash < 0 ? string.Empty : path[..slash];
-    }
-}
-
-// ── Nested-node type replacement (e.g. CAT -> DOG) ────────────────────────────────────────────────
-
-internal abstract record KVReshapeOp;
-
-internal sealed record KVReshapeDrop(string Relative) : KVReshapeOp;
-
-internal sealed record KVReshapeSet(string Relative, Func<KVMigrationFieldView, object?> Factory, bool Overwrite) : KVReshapeOp;
-
-internal sealed record KVReshapeRename(string FromRelative, string ToRelative) : KVReshapeOp;
-
 /// <summary>
 /// Reshapes the fields of a nested node when its type changes: drop fields that don't exist on the new type,
 /// add (backfill) fields unique to the new type, and rename fields. Fields common to both types are simply
@@ -61,6 +42,25 @@ public sealed class KVNodeReshapeBuilder
         return this;
     }
 }
+
+internal static class KVMigrationPaths
+{
+    public static string Parent(string path)
+    {
+        var slash = path.LastIndexOf('/');
+        return slash < 0 ? string.Empty : path[..slash];
+    }
+}
+
+// ── Nested-node type replacement (e.g. CAT -> DOG) ────────────────────────────────────────────────
+
+internal abstract record KVReshapeOp;
+
+internal sealed record KVReshapeDrop(string Relative) : KVReshapeOp;
+
+internal sealed record KVReshapeSet(string Relative, Func<KVMigrationFieldView, object?> Factory, bool Overwrite) : KVReshapeOp;
+
+internal sealed record KVReshapeRename(string FromRelative, string ToRelative) : KVReshapeOp;
 
 // Swaps a nested node's $type discriminator to a new token and reshapes its fields. Honours the target's
 // $type filter, so only instances currently of the old type are converted (others are left alone).

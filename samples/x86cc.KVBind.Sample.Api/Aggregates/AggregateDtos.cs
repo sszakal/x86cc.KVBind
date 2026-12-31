@@ -59,17 +59,13 @@ public sealed record AggregateDraftResponse(
     Guid? BaseCommitId,
     IReadOnlyList<AggregateChangeRow> Changes,
     IReadOnlyList<string> ChangedPaths,
-
-    // Draft state — drives the editor vs. forced-merge screen on the frontend.
-    bool IsRebasing,
+    bool IsRebasing, // From here: draft state, which drives the editor vs. forced-merge screen on the frontend.
     bool IsStale,
     Guid? LatestCommitId,
     Guid? RebaseTargetCommitId,
     IReadOnlyList<RebaseConflictResponse> Conflicts,
     IReadOnlyList<AggregateEventRecord> PendingEvents,
-
-    // Draft changes lost when the draft was moved onto a migrated snapshot (see DraftMigrationNotice).
-    IReadOnlyList<DraftMigrationNotice> MigrationNotices);
+    IReadOnlyList<DraftMigrationNotice> MigrationNotices); // Draft changes lost when the draft was moved onto a migrated snapshot (see DraftMigrationNotice).
 
 public sealed record RebaseConflictResponse(
     string Path,

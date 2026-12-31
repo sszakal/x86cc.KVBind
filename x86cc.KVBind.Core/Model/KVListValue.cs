@@ -12,6 +12,11 @@ internal static class KVListValue
 {
     private static readonly ConcurrentDictionary<Type, IListCopier?> ListCopiers = new();
 
+    private interface IListCopier
+    {
+        object CopyOf(object list);
+    }
+
     internal static TValue Copy<TValue>(TValue value)
     {
         if (typeof(TValue).IsValueType || value is null or string or ValueType) return value;
@@ -33,11 +38,6 @@ internal static class KVListValue
         type.IsGenericType && type.GetGenericTypeDefinition() == typeof(List<>)
             ? (IListCopier)Activator.CreateInstance(typeof(ListCopier<>).MakeGenericType(type.GetGenericArguments()))!
             : null;
-
-    private interface IListCopier
-    {
-        object CopyOf(object list);
-    }
 
     private sealed class ListCopier<TElement> : IListCopier
     {

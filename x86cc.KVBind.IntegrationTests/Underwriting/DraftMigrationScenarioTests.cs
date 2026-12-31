@@ -98,9 +98,11 @@ public sealed class DraftMigrationScenarioTests(SampleApiFixture fixture)
     [Fact]
     public async Task ALostReorder_IsKeptAsAReorderedNotice()
     {
-        var id = await this.CreateAsync([
+        var id = await this.CreateAsync(
+        [
             Add("/Locations", "a", "BUILDING"), Set("/Locations/a/Name", "A"),
-            Add("/Locations", "b", "BUILDING"), Set("/Locations/b/Name", "B")]);
+            Add("/Locations", "b", "BUILDING"), Set("/Locations/b/Name", "B"),
+        ]);
         var bob = await this.OpenAsync(id, "bob");
         await this.PatchAsync(id, bob, new PatchOperationRequest("MOVE", "/Locations/b", JsonSerializer.SerializeToElement(0)));
         var alice = await this.OpenAsync(id, "alice");
