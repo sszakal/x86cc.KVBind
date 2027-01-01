@@ -13,35 +13,30 @@ namespace x86cc.KVBind.Core.Migrations;
 /// Deliberately not regex: the <c>$type</c> filter requires a sibling lookup (<c>{instance}/$type</c>),
 /// which can't be expressed as a single-key pattern, and structural matching stays schema-shaped and
 /// refactor-checkable rather than relying on string conventions.
+/// <para>A selector never changes: each call returns a new one, so a common beginning can be used for several steps.</para>
 /// </remarks>
 public sealed class KVTarget
 {
-    private readonly List<Segment> segments = new();
+    private readonly Segment[] segments;
 
-    private KVTarget()
-    {
-    }
+    private KVTarget(Segment[] segments) => this.segments = segments;
 
     /// <summary>Starts a selector at the document root.</summary>
-    public static KVTarget Root => new();
+    public static KVTarget Root { get; } = new([]);
 
     /// <summary>A fixed segment: field group, collection name, nested-node name, or leaf field.</summary>
     public KVTarget Seg(string name)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
-        this.segments.Add(new Segment(name, IsWildcard: false, RequireType: null));
-        return this;
+        return new KVTarget([.. this.segments, new Segment(name, IsWildcard: false, RequireType: null)]);
     }
 
     /// <summary>
     /// A collection-item position — matches any item id. When <paramref name="ofType"/> is set, only items
     /// whose <c>$type</c> equals that token match (polymorphic collections).
     /// </summary>
-    public KVTarget AnyItem(string? ofType = null)
-    {
-        this.segments.Add(new Segment(Name: null, IsWildcard: true, RequireType: ofType));
-        return this;
-    }
+    public KVTarget AnyItem(string? ofType = null) =>
+        new([.. this.segments, new Segment(Name: null, IsWildcard: true, RequireType: ofType)]);
 
     /// <summary>
     /// Constrains the instance at the path so far to carry <c>$type == typeToken</c> — used to rename a
@@ -50,10 +45,9 @@ public sealed class KVTarget
     public KVTarget OfType(string typeToken)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(typeToken);
-        if (this.segments.Count == 0)
+        if (this.segments.Length == 0)
             throw new InvalidOperationException("OfType must follow a segment.");
-        this.segments[^1] = this.segments[^1] with { RequireType = typeToken };
-        return this;
+        return new KVTarget([.. this.segments[..^1], this.segments[^1] with { RequireType = typeToken }]);
     }
 
     // Resolves to every concrete path the selector matches against the given data.
