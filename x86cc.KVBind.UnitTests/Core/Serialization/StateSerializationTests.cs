@@ -115,7 +115,7 @@ public sealed class StateSerializationTests
         var draft = Draft(order);
         draft.State.Title = "Mine";
         order.State.Title = "Theirs";
-        var theirs = order.State.Commit(Now);
+        var theirs = order.State.Commit("bob", Now);
 
         draft = JsonSerializer.Deserialize<OrderDraft>(JsonSerializer.Serialize(draft, JsonWithBase), JsonWithBase)!;
         draft.State.GetStatus().Should().Be(KVStateStatus.Bound);
@@ -170,7 +170,7 @@ public sealed class StateSerializationTests
         draft.State.Title = "Mine";
         order.State.Title = "Theirs";
         order.State.Customer.Name = "Carl";
-        var theirs = order.State.Commit(Now, out var replaced);
+        var theirs = order.State.Commit("bob", Now, out var replaced);
 
         ((Action)(() => order.State.Apply(draft.State.CreateCommit(Now)))).Should().Throw<InvalidOperationException>().WithMessage("*commit chain*");
         draft.State.GetOverlay().BeginRebase(order.State.GetOverlay().Snapshot, [theirs], OrderState.Schema);
@@ -198,7 +198,7 @@ public sealed class StateSerializationTests
     {
         var order = new Order { State = KVRootNode.CreateNew<OrderState>(KVOverlay.Create(OrderState.Schema.NewSnapshot(), "bob"), OrderState.Schema) };
         order.State.Title = "one";
-        order.State.Commit(Now, out var none);
+        order.State.Commit("bob", Now, out var none);
         none.Should().BeNull("nothing can be based on an order that was not committed yet");
         var first = order.State.GetBaseCommitId();
         var (ann, ben) = (Draft(order), Draft(order));
@@ -222,8 +222,21 @@ public sealed class StateSerializationTests
 
         ((Action)(() => JsonSerializer.Serialize(order, Json))).Should().Throw<InvalidOperationException>().WithMessage("*not committed*");
 
-        order.State.Commit(Now);
+        order.State.Commit("bob", Now);
         Reload(order).State.Title.Should().Be("sneaky");
+    }
+
+    // The JSON of a committed state says nothing about who edits it now.
+    [Fact]
+    public void ACommitWithoutADraft_NamesItsAuthor()
+    {
+        var order = Reload(Committed());
+        order.State.Title = "Valves";
+
+        var commit = order.State.Commit("ann", Now);
+
+        commit.User.Should().Be("ann");
+        order.State.GetOverlay().Snapshot.ModifiedBy.Should().Be("ann");
     }
 
     [Fact]
@@ -232,7 +245,7 @@ public sealed class StateSerializationTests
         var order = Committed();
         order.State.Title = new string('x', 21);
 
-        ((Action)(() => order.State.Commit(Now))).Should().Throw<KVChangeSetValidationException>();
+        ((Action)(() => order.State.Commit("bob", Now))).Should().Throw<KVChangeSetValidationException>();
         order.State.GetOverlay().HasChanges.Should().BeTrue();
     }
 
@@ -292,7 +305,7 @@ public sealed class StateSerializationTests
         var json = Options(OrderState.Build([Fetch("m1", calls), name], inheritCustomer: true));
         var parent = Committed(old);
         var child = new Order { Id = "child", State = parent.State.CreateChild<OrderState>() };
-        child.State.Commit(Now);
+        child.State.Commit("bob", Now);
         parent = JsonSerializer.Deserialize<Order>(JsonSerializer.Serialize(parent, Options(old)), json)!;
         child = JsonSerializer.Deserialize<Order>(JsonSerializer.Serialize(child, Options(old)), json)!;
 
@@ -418,7 +431,7 @@ public sealed class StateSerializationTests
         var json = Options(definition);
         var parent = Committed(definition);
         var child = new Order { Id = "child", State = parent.State.CreateChild<OrderState>() };
-        child.State.Commit(Now);
+        child.State.Commit("bob", Now);
 
         var read = JsonSerializer.Deserialize<Order>(JsonSerializer.Serialize(child, json), json)!;
         read.State.GetStatus().Should().Be(KVStateStatus.NeedsParent);
@@ -441,7 +454,7 @@ public sealed class StateSerializationTests
         var json = Options(definition);
         var parent = Committed(definition);
         var child = new Order { Id = "child", State = parent.State.CreateChild<OrderState>() };
-        child.State.Commit(Now);
+        child.State.Commit("bob", Now);
         var draft = Draft(child);
         draft.State.Title = "Child's own";
 
@@ -449,7 +462,7 @@ public sealed class StateSerializationTests
         draft.State.TryAttachBase(child.State).Should().BeTrue();
         draft.State.GetStatus().Should().Be(KVStateStatus.NeedsParent);
         parent.State.Customer.Name = "Carl";
-        parent.State.Commit(Now);
+        parent.State.Commit("bob", Now);
         draft.State.Bind(parent.State);
 
         draft.State.CustomerName.Should().Be("Carl", "a child follows its parent");
@@ -465,10 +478,10 @@ public sealed class StateSerializationTests
         var definition = OrderState.Build([], inheritCustomer: true);
         var json = Options(definition);
         var child = new Order { Id = "child", State = Committed(definition).State.CreateChild<OrderState>() };
-        child.State.Commit(Now);
+        child.State.Commit("bob", Now);
 
         child.State.Detach();
-        child.State.Commit(Now);
+        child.State.Commit("bob", Now);
 
         var read = JsonSerializer.Deserialize<Order>(JsonSerializer.Serialize(child, json), json)!;
         read.State.GetStatus().Should().Be(KVStateStatus.Bound);
@@ -481,7 +494,7 @@ public sealed class StateSerializationTests
         var old = OrderState.Build([], inheritCustomer: true);
         var parent = Committed(old);
         var child = new Order { Id = "child", State = parent.State.CreateChild<OrderState>() };
-        child.State.Commit(Now);
+        child.State.Commit("bob", Now);
         var (parentJson, childJson) = (JsonSerializer.Serialize(parent, Options(old)), JsonSerializer.Serialize(child, Options(old)));
         var migrated = Options(OrderState.Build([Retitle("m1")], inheritCustomer: true));
         parent = JsonSerializer.Deserialize<Order>(parentJson, migrated)!;
@@ -514,7 +527,7 @@ public sealed class StateSerializationTests
         var order = Committed();
         var draft = Draft(order);
 
-        ((Action)(() => draft.State.Commit(Now))).Should().Throw<InvalidOperationException>().WithMessage("*is a draft*");
+        ((Action)(() => draft.State.Commit("bob", Now))).Should().Throw<InvalidOperationException>().WithMessage("*is a draft*");
         ((Action)(() => draft.State.OpenDraft("bob"))).Should().Throw<InvalidOperationException>();
     }
 
@@ -584,7 +597,7 @@ public sealed class StateSerializationTests
         state.Title = "Pumps";
         state.Customer.Name = "Bob";
         state.Lines.Create("a").Amount = 12.5m;
-        state.Commit(Now);
+        state.Commit("bob", Now);
         return new Order { Id = "o1", IsLocked = true, State = state };
     }
 

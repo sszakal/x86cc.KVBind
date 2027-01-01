@@ -127,23 +127,26 @@ public static class KVStateExtensions
     }
 
     /// <summary>
-    /// Commits the changes made directly on the state, without a draft: validates them, applies them and returns the
-    /// commit to save. Use it for a new aggregate, or where no draft is needed.
+    /// Commits the changes <paramref name="user"/> made directly on the state, without a draft: validates them, applies them
+    /// and returns the commit to save. Use it for a new aggregate, or where no draft is needed.
     /// </summary>
     /// <exception cref="KVChangeSetValidationException">The state is not valid.</exception>
-    public static KVCommit Commit<TState>(this TState state, DateTimeOffset timestamp)
+    public static KVCommit Commit<TState>(this TState state, string user, DateTimeOffset timestamp)
         where TState : KVRootNode
-        => state.Commit(timestamp, out _);
+        => state.Commit(user, timestamp, out _);
 
-    /// <inheritdoc cref="Commit{TState}(TState, DateTimeOffset)"/>
+    /// <inheritdoc cref="Commit{TState}(TState, string, DateTimeOffset)"/>
     /// <param name="state">The committed state with the changes.</param>
+    /// <param name="user">The author of the commit.</param>
     /// <param name="timestamp">The commit's time.</param>
     /// <param name="replaced">The snapshot the commit replaced, for the drafts that are still based on it; null for the first commit.</param>
-    public static KVCommit Commit<TState>(this TState state, DateTimeOffset timestamp, out KVSnapshot? replaced)
+    public static KVCommit Commit<TState>(this TState state, string user, DateTimeOffset timestamp, out KVSnapshot? replaced)
         where TState : KVRootNode
     {
+        ArgumentException.ThrowIfNullOrWhiteSpace(user);
         var overlay = KVStateBinder.RequireCommitted(state);
         var commit = state.CreateCommit(timestamp);
+        commit.User = user; // the overlay does not know it: a state read from JSON belongs to nobody
         replaced = Replaceable(overlay.Snapshot);
         overlay.Snapshot.Apply(commit);
         overlay.Clear();

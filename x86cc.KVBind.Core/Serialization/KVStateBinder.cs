@@ -15,7 +15,7 @@ internal static class KVStateBinder
         if (!overlay.IsDraft && (overlay.HasChanges || overlay.IsRebasing))
         {
             throw new InvalidOperationException(
-                $"'{root.GetType().Name}' has changes that are not committed. Commit them (Commit, or CreateCommit and Apply), or edit a draft (OpenDraft).");
+                $"'{root.GetType().Name}' has changes that are not committed. Commit them (Commit), or edit a draft (OpenDraft).");
         }
 
         if (status is not (KVStateStatus.Bound or KVStateStatus.Rebasing))

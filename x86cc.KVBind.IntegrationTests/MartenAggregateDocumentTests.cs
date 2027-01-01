@@ -120,7 +120,7 @@ public sealed class MartenAggregateDocumentTests : PostgresMartenTestBase
         locking.Store(toLock);
         await locking.SaveChangesAsync();
         toCommit.State.Title = "Valves";
-        toCommit.State.Commit(Now);
+        toCommit.State.Commit("setup", Now);
         committing.Store(toCommit);
 
         await ((Func<Task>)(() => committing.SaveChangesAsync())).Should().ThrowAsync<ConcurrencyException>();
@@ -141,7 +141,7 @@ public sealed class MartenAggregateDocumentTests : PostgresMartenTestBase
             var parent = (await session.LoadAsync<SalesOrder>(parentId))!;
             var child = new SalesOrder { Id = childId, ParentId = parentId, State = parent.State.CreateChild<SalesOrderState>() };
             child.State.Title = "Call-off";
-            child.State.Commit(Now);
+            child.State.Commit("setup", Now);
             session.Store(child);
             await session.SaveChangesAsync();
         }
@@ -150,7 +150,7 @@ public sealed class MartenAggregateDocumentTests : PostgresMartenTestBase
         {
             var parent = (await session.LoadAsync<SalesOrder>(parentId))!;
             parent.State.Customer.Name = "Carl";
-            parent.State.Commit(Now);
+            parent.State.Commit("setup", Now);
             session.Store(parent);
             await session.SaveChangesAsync();
         }
@@ -248,7 +248,7 @@ public sealed class MartenAggregateDocumentTests : PostgresMartenTestBase
         state.Customer.Name = customer;
         state.Lines.Create("a").Amount = 12.5m;
         var order = new SalesOrder { Id = Guid.NewGuid(), State = state };
-        var commit = state.Commit(Now);
+        var commit = state.Commit("setup", Now);
 
         await using var session = this.Store.LightweightSession();
         session.Store(order);

@@ -177,7 +177,7 @@ order.State.Apply(commit);                      // throws when someone else comm
 ```
 
 - The state knows that it is a draft, and whose. It is stored with the whole state it is based on, unless you let drafts [share it](#drafts-of-large-aggregates).
-- Without a draft, edit `order.State` and call `order.State.Commit(timestamp)`. A document with uncommitted changes cannot be saved.
+- Without a draft, edit `order.State` and call `order.State.Commit(user, timestamp)`. A document with uncommitted changes cannot be saved.
 - Use optimistic concurrency: a lock and a commit that are saved at the same moment change the same document.
 
 ### Drafts of large aggregates
@@ -216,7 +216,7 @@ session.Store(new OrderBase { Id = replaced.LastCommitId.Value, OrderId = order.
 
 - KVBind hands out the replaced snapshot and checks that a draft gets the right one; storing and deleting it is up to you. Deleting on the next commit is enough: one snapshot that nobody uses may remain per order.
 - Keep the replaced snapshot even when you see no draft that needs it. Someone may be opening one at that moment.
-- `Commit(timestamp, out var replaced)` and the `Replaced` of `KVDocuments.MigrateAsync` give you the snapshot that a commit without a draft, or a migration, replaced.
+- `Commit(user, timestamp, out var replaced)` and the `Replaced` of `KVDocuments.MigrateAsync` give you the snapshot that a commit without a draft, or a migration, replaced.
 - A snapshot that is missing can be [rebuilt](#what-to-store) from the order's commits up to `BaseCommitId`.
 - Drafts stored with and without their base can both be read, so you can change the setting at any time. `TryAttachBase` returns true for a draft that has its base.
 
@@ -266,7 +266,7 @@ KVBind does not know which aggregate a [child](/workflows/inheritance)'s parent 
 
 ```csharp
 var child = new Order { Id = Guid.NewGuid(), ParentId = parent.Id, State = parent.State.CreateChild<OrderState>() };
-child.State.Commit(DateTimeOffset.UtcNow);
+child.State.Commit("ann", DateTimeOffset.UtcNow);
 
 // Later
 if (child.State.GetStatus() == KVStateStatus.NeedsParent)
