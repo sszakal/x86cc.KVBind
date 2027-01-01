@@ -12,18 +12,13 @@ public sealed class KVOverlay
     // are unaffected by the inheritance layer.
     internal const string ChildMarkKey = "$parent";
 
-    // ── Inheritance (transient: injected at bind, never serialized or committed) ──────────────────────────
-    // When a child aggregate is bound with its parent's snapshot, the inherited root members (and their whole
-    // subtrees) read from the parent and reject writes. A parentless master has no inheritance — those same
-    // members are then normal editable fields. The prefixes come from KVNodeDefinition.InheritedPrefixes.
-    private KVSnapshot? inheritedSource;
-
-    private string[] inheritedPrefixes = [];
+    // Set while the overlay is bound as a child with its parent's snapshot.
+    private KVInheritance? inheritance;
 
     private KVRebase? rebase;
 
-    // The parent link Detach() cut in this draft, for Clear() to put back.
-    private (KVSnapshot Source, string[] Prefixes)? detachedFrom;
+    // What Detach() cut in this draft, for Clear() to put back.
+    private KVInheritance? detachedFrom;
 
     public KVOverlay(KVSnapshot snapshot, string user)
     {
@@ -48,7 +43,7 @@ public sealed class KVOverlay
     // KVValue.Replaced = an object that is exactly what the changes hold beneath it, nothing of the snapshot's.
     public KVDictionary Changes { get; set; } = new();
 
-    public bool HasInheritance => this.inheritedSource is not null;
+    public bool HasInheritance => this.inheritance is not null;
 
     // Effective presence of the child mark (Changes over Snapshot): true for a freshly-marked child (staged)
     // and a loaded child (committed); false once detached (tombstoned). Checked before inheritance is set.
@@ -69,7 +64,7 @@ public sealed class KVOverlay
 
     public bool HasChanges => this.Changes.Count > 0;
 
-    internal KVSnapshot? InheritedSource => this.inheritedSource;
+    internal KVSnapshot? InheritedSource => this.inheritance?.Source;
 
     // Opened as a draft document (see KVStateExtensions.OpenDraft): stored with its changes.
     internal bool IsDraft { get; set; }
@@ -88,8 +83,7 @@ public sealed class KVOverlay
     {
         ArgumentNullException.ThrowIfNull(parentSource);
         ArgumentNullException.ThrowIfNull(inheritedPrefixes);
-        this.inheritedSource = parentSource;
-        this.inheritedPrefixes = inheritedPrefixes as string[] ?? inheritedPrefixes.ToArray();
+        this.inheritance = new KVInheritance(parentSource, inheritedPrefixes);
     }
 
     /// <summary>
@@ -102,28 +96,11 @@ public sealed class KVOverlay
     {
         var wasMarkedChild = this.IsMarkedChild;
 
-        if (this.inheritedSource is not null)
+        if (this.inheritance is { } link)
         {
-            var source = this.inheritedSource;
-            var prefixes = this.inheritedPrefixes;
-
-            this.detachedFrom = (source, prefixes);
-
-            // Clear the link first so the copy writes are permitted (the guard no longer fires).
-            this.inheritedSource = null;
-            this.inheritedPrefixes = [];
-
-            foreach (var (key, value) in source.Data)
-            {
-                foreach (var prefix in prefixes)
-                {
-                    if (KVPath.IsSameOrDescendant(key, prefix))
-                    {
-                        this.Changes[key] = value;
-                        break;
-                    }
-                }
-            }
+            this.detachedFrom = link;
+            this.inheritance = null; // first, or the copies could not be written
+            foreach (var (path, value) in link.Values) this.Changes[path] = value;
         }
 
         // Remove the child mark in the same draft/commit so a later rebind no longer requires a parent.
@@ -131,18 +108,14 @@ public sealed class KVOverlay
             this.Changes[ChildMarkKey] = KVValue.Tombstone;
     }
 
-    public bool TryGet(string path, out KVValue? value)
-    {
-        if (this.inheritedSource is not null && this.IsInheritedPath(path)) return this.inheritedSource.TryGet(path, out value);
-        return this.TryGet(path.AsSpan(), out value);
-    }
+    public bool TryGet(string path, out KVValue? value) => this.TryGet(path.AsSpan(), out value);
 
     // Span overload: lets callers probe an assembled path without first allocating it as a string
     // (the field-read hot path builds the path in a stack buffer). Uses the dictionaries' Ordinal
     // alternate lookup, so it is allocation-free.
     public bool TryGet(ReadOnlySpan<char> path, out KVValue? value)
     {
-        if (this.inheritedSource is not null && this.IsInheritedPath(path)) return this.inheritedSource.TryGet(path, out value);
+        if (this.inheritance?.Covers(path) == true) return this.inheritance.Source.TryGet(path, out value);
         var cover = this.Changes.CoverOf(path);
         if (cover != KVDictionary.Cover.Deleted)
         {
@@ -231,8 +204,7 @@ public sealed class KVOverlay
         this.Changes.Clear();
 
         // A detach that was not committed is dropped like any other change: the aggregate is a child again.
-        if (this.detachedFrom is { } link && this.IsMarkedChild)
-            (this.inheritedSource, this.inheritedPrefixes) = link;
+        if (this.detachedFrom is not null && this.IsMarkedChild) this.inheritance = this.detachedFrom;
         this.detachedFrom = null;
     }
 
@@ -345,7 +317,7 @@ public sealed class KVOverlay
     // path, which reading a property would otherwise put together only for the store to split it again.
     internal bool TryGet(string parent, ReadOnlySpan<char> field, ref KVDictionary.Place? draftPlace, ref KVDictionary.Place? snapshotPlace, out KVValue? value)
     {
-        if (this.inheritedSource is not null)
+        if (this.inheritance is not null)
         {
             return this.TryGet(KVPath.Combine(parent, field.ToString()), out value);
         }
@@ -404,19 +376,11 @@ public sealed class KVOverlay
             this.Changes[key] = source.Data[key];
     }
 
-    // True when the path equals or sits under an inherited root member.
-    private bool IsInheritedPath(ReadOnlySpan<char> path)
-    {
-        foreach (var prefix in this.inheritedPrefixes)
-            if (KVPath.IsSameOrDescendant(path, prefix)) return true;
-        return false;
-    }
-
     private KVRebase RequireRebase() => this.rebase ?? throw new InvalidOperationException("No rebase is in progress.");
 
     private void GuardWritable(string path)
     {
-        if (this.inheritedSource is not null && this.IsInheritedPath(path))
+        if (this.inheritance?.Covers(path) == true)
             throw new InvalidOperationException($"Path '{path}' is inherited from the parent and is read-only.");
     }
 
