@@ -84,7 +84,7 @@ public static class KVStateExtensions
 
     /// <summary>
     /// A draft of the committed state for one user, independent of it. It is saved with the state it is based on and
-    /// its changes (see <see cref="KVDraft{TState}"/>).
+    /// its changes. Put it in a document class of the application's own, so that drafts are not found among the aggregates.
     /// </summary>
     public static TState OpenDraft<TState>(this TState state, string user)
         where TState : KVRootNode, new()

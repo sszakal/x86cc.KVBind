@@ -156,9 +156,18 @@ From then on `[KVBind]` works like `[JsonIgnore]`: the values are written once, 
 
 ### Drafts and commits
 
+A draft is a document of its own, with your own class and keys, so that drafts never turn up among the orders:
+
 ```csharp
+public class OrderDraft
+{
+    public Guid Id { get; set; }
+    public Guid OrderId { get; set; }
+    public OrderState State { get; set; }       // from OpenDraft
+}
+
 // Open: the draft holds the committed data it starts from, and the user's changes
-var draft = new KVDraft<OrderState> { AggregateId = order.Id, User = "ann", State = order.State.OpenDraft("ann") };
+var draft = new OrderDraft { Id = Guid.NewGuid(), OrderId = order.Id, State = order.State.OpenDraft("ann") };
 draft.State.Customer.Name = "Dora";             // also what draft.State.CustomerName now says
 
 // Commit, possibly days later
@@ -167,7 +176,7 @@ order.State.Apply(commit);                      // throws when someone else comm
 // In one transaction: save the order, append the commit, delete the draft.
 ```
 
-- `KVDraft<TState>` is a document type of its own, so drafts never turn up among the orders. It contains the whole base state; store [snapshots](#loading-and-saving-a-draft) instead if that is too much for your documents.
+- The state knows that it is a draft, and whose. It contains the whole base state; store [snapshots](#loading-and-saving-a-draft) instead if that is too much for your documents.
 - Without a draft, edit `order.State` and call `order.State.Commit(timestamp)`. A document with uncommitted changes cannot be saved.
 - Use optimistic concurrency: a lock and a commit that are saved at the same moment change the same document.
 

@@ -16,6 +16,16 @@ public sealed class Order
     public OrderState State { get; set; } = null!;
 }
 
+// Keys of any type: KVBind knows nothing about them.
+public sealed class OrderDraft
+{
+    public int Id { get; set; }
+
+    public string OrderId { get; set; } = string.Empty;
+
+    public OrderState State { get; set; } = null!;
+}
+
 public partial class OrderState : KVRootNode
 {
     public static KVNodeDefinition Schema { get; } = Build([]);

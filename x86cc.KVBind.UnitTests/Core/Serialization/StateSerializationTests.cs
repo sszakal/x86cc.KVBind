@@ -73,9 +73,8 @@ public sealed class StateSerializationTests
         var json = JsonSerializer.Serialize(draft, Json);
         InlineSnapshot.Validate(Text(json), """
             {
-              "Id": "00000000-0000-0000-0000-000000000001",
-              "AggregateId": "00000000-0000-0000-0000-000000000002",
-              "User": "ann",
+              "Id": 7,
+              "OrderId": "o1",
               "State": {
                 "$state": {
                   "Snapshot": {
@@ -100,7 +99,7 @@ public sealed class StateSerializationTests
             }
             """);
 
-        var read = JsonSerializer.Deserialize<KVDraft<OrderState>>(json, Json)!;
+        var read = JsonSerializer.Deserialize<OrderDraft>(json, Json)!;
         read.State.CustomerName.Should().Be("Ann's choice");
         InlineSnapshot.Validate(KVText.Of(read.State.GetAllChanges().Changes), """
             ~ Customer/Name
@@ -115,7 +114,7 @@ public sealed class StateSerializationTests
         var order = Reload(Committed());
         var draft = Draft(order);
         draft.State.Title = "Valves";
-        draft = JsonSerializer.Deserialize<KVDraft<OrderState>>(JsonSerializer.Serialize(draft, Json), Json)!;
+        draft = JsonSerializer.Deserialize<OrderDraft>(JsonSerializer.Serialize(draft, Json), Json)!;
         var line = order.State.Lines.GetById("a")!;
 
         var commit = draft.State.CreateCommit(Now);
@@ -143,7 +142,7 @@ public sealed class StateSerializationTests
 
         var json = JsonSerializer.Serialize(draft, Json);
         JsonNode.Parse(json)!["State"]!.AsObject().ContainsKey("CustomerName").Should().BeFalse("nothing can be calculated in the middle of a rebase");
-        draft = JsonSerializer.Deserialize<KVDraft<OrderState>>(json, Json)!;
+        draft = JsonSerializer.Deserialize<OrderDraft>(json, Json)!;
         draft.State.GetStatus().Should().Be(KVStateStatus.Rebasing);
         ((Action)(() => draft.State.Title = "x")).Should().Throw<InvalidOperationException>().WithMessage("*being rebased*");
 
@@ -237,7 +236,7 @@ public sealed class StateSerializationTests
         var migrated = Options(OrderState.Build([Retitle("m1")]));
         var order = JsonSerializer.Deserialize<Order>(orderJson, migrated)!;
 
-        var draft = JsonSerializer.Deserialize<KVDraft<OrderState>>(draftJson, migrated)!;
+        var draft = JsonSerializer.Deserialize<OrderDraft>(draftJson, migrated)!;
         draft.State.GetStatus().Should().Be(KVStateStatus.NeedsMigration);
         ((Action)(() => _ = draft.State.Title)).Should().Throw<InvalidOperationException>().WithMessage("*MigrateDraft*");
 
@@ -247,7 +246,7 @@ public sealed class StateSerializationTests
 
         draft.State.Title.Should().Be("Migrated");
         draft.State.CustomerName.Should().Be("Ann's choice");
-        draft = JsonSerializer.Deserialize<KVDraft<OrderState>>(JsonSerializer.Serialize(draft, migrated), migrated)!;
+        draft = JsonSerializer.Deserialize<OrderDraft>(JsonSerializer.Serialize(draft, migrated), migrated)!;
         order.State.Apply(draft.State.CreateCommit(Now));
         order.State.CustomerName.Should().Be("Ann's choice");
     }
@@ -288,7 +287,7 @@ public sealed class StateSerializationTests
         var draft = Draft(child);
         draft.State.Title = "Child's own";
 
-        draft = JsonSerializer.Deserialize<KVDraft<OrderState>>(JsonSerializer.Serialize(draft, json), json)!;
+        draft = JsonSerializer.Deserialize<OrderDraft>(JsonSerializer.Serialize(draft, json), json)!;
         draft.State.GetStatus().Should().Be(KVStateStatus.NeedsParent);
         parent.State.Customer.Name = "Carl";
         parent.State.Commit(Now);
@@ -351,14 +350,23 @@ public sealed class StateSerializationTests
     }
 
     [Fact]
-    public void TheCommittedState_IsNoDraft_AndADraftNoCommittedState()
+    public void ADraft_IsNotUsedAsTheCommittedState()
     {
         var order = Committed();
         var draft = Draft(order);
 
-        ((Action)(() => _ = new KVDraft<OrderState> { State = order.State })).Should().Throw<ArgumentException>();
         ((Action)(() => draft.State.Commit(Now))).Should().Throw<InvalidOperationException>().WithMessage("*is a draft*");
         ((Action)(() => draft.State.OpenDraft("bob"))).Should().Throw<InvalidOperationException>();
+    }
+
+    // Forgotten OpenDraft: the edit would change the order's own state, and is not saved as a draft.
+    [Fact]
+    public void TheCommittedStateInADraftDocument_CannotBeSavedOnceItIsEdited()
+    {
+        var draft = new OrderDraft { State = Committed().State };
+        draft.State.Title = "x";
+
+        ((Action)(() => JsonSerializer.Serialize(draft, Json))).Should().Throw<InvalidOperationException>().WithMessage("*OpenDraft*");
     }
 
     [Fact]
@@ -387,11 +395,10 @@ public sealed class StateSerializationTests
 
     private static Order Reload(Order order) => JsonSerializer.Deserialize<Order>(JsonSerializer.Serialize(order, Json), Json)!;
 
-    private static KVDraft<OrderState> Draft(Order order) => new()
+    private static OrderDraft Draft(Order order) => new()
     {
-        Id = Guid.Parse("00000000-0000-0000-0000-000000000001"),
-        AggregateId = Guid.Parse("00000000-0000-0000-0000-000000000002"),
-        User = "ann",
+        Id = 7,
+        OrderId = order.Id,
         State = order.State.OpenDraft("ann"),
     };
 

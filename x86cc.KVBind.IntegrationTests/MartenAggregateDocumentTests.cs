@@ -29,7 +29,7 @@ public sealed class MartenAggregateDocumentTests : PostgresMartenTestBase
             order.Id.Should().Be(bob);
             order.State.Title.Should().Be("Pumps");
 
-            var draft = new KVDraft<SalesOrderState> { AggregateId = order.Id, User = "ann", State = order.State.OpenDraft("ann") };
+            var draft = new SalesOrderDraft { Id = Guid.NewGuid(), OrderId = order.Id, User = "ann", State = order.State.OpenDraft("ann") };
             draft.State.Customer.Name = "Dora";
             draft.State.Lines.Create("b").Amount = 20;
             session.Store(draft);
@@ -41,7 +41,7 @@ public sealed class MartenAggregateDocumentTests : PostgresMartenTestBase
         await using (var session = this.Store.LightweightSession())
         {
             (await session.Query<SalesOrder>().CountAsync(x => x.State.CustomerName == "Dora")).Should().Be(0);
-            var draft = await session.Query<KVDraft<SalesOrderState>>().Where(x => x.User == "ann" && x.State.CustomerName == "Dora").SingleAsync();
+            var draft = await session.Query<SalesOrderDraft>().Where(x => x.User == "ann" && x.State.CustomerName == "Dora").SingleAsync();
             draft.State.Title = "More pumps";
             session.Store(draft);
             await session.SaveChangesAsync();
@@ -49,8 +49,8 @@ public sealed class MartenAggregateDocumentTests : PostgresMartenTestBase
 
         await using (var session = this.Store.LightweightSession())
         {
-            var draft = (await session.LoadAsync<KVDraft<SalesOrderState>>(draftId))!;
-            var order = (await session.LoadAsync<SalesOrder>(draft.AggregateId))!;
+            var draft = (await session.LoadAsync<SalesOrderDraft>(draftId))!;
+            var order = (await session.LoadAsync<SalesOrder>(draft.OrderId))!;
             var commit = draft.State.CreateCommit(Now);
             order.State.Apply(commit);
             session.Store(order);
@@ -64,7 +64,7 @@ public sealed class MartenAggregateDocumentTests : PostgresMartenTestBase
             var order = await session.Query<SalesOrder>().Where(x => x.State.CustomerName == "Dora" && x.State.Total > 30).SingleAsync();
             order.State.Title.Should().Be("More pumps");
             order.IsLocked.Should().BeFalse();
-            (await session.Query<KVDraft<SalesOrderState>>().CountAsync()).Should().Be(0);
+            (await session.Query<SalesOrderDraft>().CountAsync()).Should().Be(0);
 
             // The commits rebuild the state; what is not [KVBind] only the document has.
             var rebuilt = SalesOrderState.Schema.NewSnapshot();
@@ -80,7 +80,7 @@ public sealed class MartenAggregateDocumentTests : PostgresMartenTestBase
         await this.SaveOrderAsync("Pumps", "Bob");
 
         await using var session = this.Store.QuerySession();
-        var indexes = await session.QueryAsync<string>("select indexdef from pg_indexes where tablename like '%salesorder' and indexdef like '%customerName%'");
+        var indexes = await session.QueryAsync<string>("select indexdef from pg_indexes where tablename = 'mt_doc_salesorder' and indexdef like '%customerName%'");
 
         indexes.Should().ContainSingle().Which.Should().Contain("'state'");
     }
@@ -152,7 +152,6 @@ public sealed class MartenAggregateDocumentTests : PostgresMartenTestBase
     {
         options.UseSystemTextJsonForSerialization(EnumStorage.AsString, Casing.CamelCase, json => json.AddKVState<SalesOrderState>(SalesOrderState.Schema));
         options.Schema.For<SalesOrder>().UseOptimisticConcurrency(true).Index(x => x.State.CustomerName!);
-        options.Schema.For<KVDraft<SalesOrderState>>().DocumentAlias("salesorder_draft");
     }
 
     private async Task<Guid> SaveOrderAsync(string title, string customer)
@@ -179,6 +178,17 @@ public sealed class SalesOrder
     public Guid? ParentId { get; set; }
 
     public bool IsLocked { get; set; }
+
+    public SalesOrderState State { get; set; } = null!;
+}
+
+public sealed class SalesOrderDraft
+{
+    public Guid Id { get; set; }
+
+    public Guid OrderId { get; set; }
+
+    public string User { get; set; } = string.Empty;
 
     public SalesOrderState State { get; set; } = null!;
 }
