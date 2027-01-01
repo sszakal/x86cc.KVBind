@@ -34,7 +34,7 @@ internal static class KVDiscardGuard
     private static IEnumerable<string> PatchReadOnlyPaths(KVNode node, string discardPath)
     {
         var definition = node.Definition;
-        var readOnly = definition.Fields.Where(field => !field.IsComputed)
+        var readOnly = definition.Fields.Where(field => !field.IsComputed && !IsNewbornDefault(node, field))
             .Concat<KVDefinition>(definition.Nodes).Concat(definition.Collections).Concat(definition.NestedNodes)
             .Where(member => member.IsPatchReadOnly)
             .Select(member => KVPath.Combine(node.Model.DataPath, member.SubSegmentPath));
@@ -43,10 +43,24 @@ internal static class KVDiscardGuard
             .SelectMany(child => PatchReadOnlyPaths(child, discardPath)));
     }
 
-    // A collection item or nested node created in the draft carries its $type in the draft.
-    private static bool IsBornInDraft(KVNode node) =>
-        node is KVCollectionItemNode or KVNestedNode
-        && node.Model.Overlay.TryGetDraftValue(KVTypeToken.PathFor(node.Model.DataPath), out _);
+    // A collection item or nested node the snapshot does not have, or has with another type.
+    private static bool IsBornInDraft(KVNode node)
+    {
+        if (node is not (KVCollectionItemNode or KVNestedNode)) return false;
+        var overlay = node.Model.Overlay;
+        var typePath = KVTypeToken.PathFor(node.Model.DataPath);
+        return overlay.TryGetDraftValue(typePath, out var type) && !KVMerge.ValueEquals(type, overlay.Snapshot.Data.GetValueOrDefault(typePath));
+    }
+
+    // An object of the same type may have been reset by code, or created anew by the client (INIT, or REMOVE and ADD);
+    // the draft cannot tell. A read-only field that only has its default again was not set by code.
+    private static bool IsNewbornDefault(KVNode node, KVFieldDefinition field)
+    {
+        var path = KVPath.Combine(node.Model.DataPath, field.SubSegmentPath);
+        if (!field.HasDefault || !node.Model.Overlay.IsInReplaced(path) || !node.Model.Overlay.TryGetDraftValue(path, out var value)) return false;
+        var stored = field.AllowedValues is null || field.DefaultValue is null ? field.DefaultValue : field.AllowedValues.NormalizeForStorage(field.DefaultValue);
+        return KVListValue.SameValue(value!.Value, stored);
+    }
 
     // ── AllowOperations() ────────────────────────────────────────────────────────────────────────────────
 

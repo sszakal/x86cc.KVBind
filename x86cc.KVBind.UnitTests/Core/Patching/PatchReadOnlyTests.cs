@@ -212,6 +212,46 @@ public class PatchReadOnlyTests : KVModelTestBase
         root.Lines.GetActiveItemIds().Should().BeEmpty();
     }
 
+    // A reset object is stored like one that was added again, but the approval in it still is not the client's to revert.
+    [Fact]
+    public void Discard_IsRejected_WhenCodeChangedAMemberOfAnObjectItHadReset()
+    {
+        var root = this.CreateCommitted(r =>
+        {
+            r.Lines.Create("l1").State = "open";
+            r.Patch(KVPatchOperation.Init("/Party", "PERSON"));
+        });
+        root.Lines.GetById("l1")!.Reset();
+        root.Lines.GetById("l1")!.State = "approved";
+        root.Party!.Reset();
+        root.Party.Verified = "yes";
+
+        ((Action)(() => root.Patch(KVPatchOperation.Discard("/Lines/l1")))).Should().Throw<InvalidOperationException>().WithMessage("*'Lines/l1/State' is patch read-only.");
+        ((Action)(() => root.Patch(KVPatchOperation.Discard("/Party")))).Should().Throw<InvalidOperationException>().WithMessage("*'Party/Verified' is patch read-only.");
+        ((Action)(() => root.Patch(KVPatchOperation.Discard("/")))).Should().Throw<InvalidOperationException>();
+    }
+
+    // What the client did itself it can undo: the read-only members only got their defaults again.
+    [Fact]
+    public void Discard_IsAllowed_ForObjectsTheClientCreatedAnew()
+    {
+        var root = this.CreateCommitted(r =>
+        {
+            r.Lines.Create("l1").State = "open";
+            r.Patch(KVPatchOperation.Init("/Party", "PERSON"), KVPatchOperation.Set("/Party/Name", "Ann"));
+            r.Party!.Verified = "yes";
+        });
+        root.Patch(
+            KVPatchOperation.Remove("/Lines/l1"),
+            KVPatchOperation.Add("/Lines", new KVAddPatchPayload("l1")),
+            KVPatchOperation.Init("/Party", "PERSON"));
+
+        root.Patch(KVPatchOperation.Discard("/Lines/l1"), KVPatchOperation.Discard("/Party"));
+
+        root.Lines.GetById("l1")!.State.Should().Be("open");
+        (root.Party!.Name, root.Party.Verified).Should().Be(("Ann", "yes"));
+    }
+
     private ProRoot CreateCommitted(Action<ProRoot>? arrange = null)
     {
         var root = this.CreateRoot<ProRoot>();
