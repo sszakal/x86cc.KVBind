@@ -139,4 +139,4 @@ public sealed record ValidateDraftResponse(
 
 public sealed record ValidationErrorResponse(string Path, string DisplayPath, string Code, string Message);
 
-public sealed record MigrationBatchResponse(int Scanned, int Migrated, int Commits, string? LastMigration);
+public sealed record MigrationBatchResponse(int Scanned, int Migrated, int Commits, string? LastMigration, int FromNewerVersion);

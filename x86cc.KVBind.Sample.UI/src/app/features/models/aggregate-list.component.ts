@@ -161,7 +161,12 @@ export class AggregateListComponent implements OnInit {
   migrateAll(): void {
     this.busy = true;
     this.api.migrateAll(this.model).subscribe({
-      next: result => { this.busy = false; this.message = `Migrated ${result.migrated} of ${result.scanned} (${result.commits} migration commits) to ${result.lastMigration}.`; this.load(); },
+      next: result => {
+        this.busy = false;
+        const newer = result.fromNewerVersion ? ` Left ${result.fromNewerVersion} from a newer version alone.` : '';
+        this.message = `Migrated ${result.migrated} of ${result.scanned} (${result.commits} migration commits) to ${result.lastMigration}.${newer}`;
+        this.load();
+      },
       error: e => { this.busy = false; this.error = errorText(e); },
     });
   }

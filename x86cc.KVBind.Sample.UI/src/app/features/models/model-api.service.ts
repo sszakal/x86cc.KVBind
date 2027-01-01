@@ -108,7 +108,7 @@ export interface ChangeSet {
   events: DomainEvent[];
 }
 
-export interface MigrationBatchResult { scanned: number; migrated: number; commits: number; lastMigration: string | null; }
+export interface MigrationBatchResult { scanned: number; migrated: number; commits: number; lastMigration: string | null; fromNewerVersion: number; }
 
 export const API_ROOT = 'http://localhost:5101/api/models';
 

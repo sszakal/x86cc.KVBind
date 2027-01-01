@@ -4,6 +4,7 @@ using AwesomeAssertions;
 using JasperFx;
 using x86cc.KVBind.IntegrationTests.Fixtures;
 using x86cc.KVBind.Sample.Api.Aggregates;
+using x86cc.KVBind.Sample.Api.Persistence;
 using x86cc.KVBind.Sample.Api.Underwriting;
 
 namespace x86cc.KVBind.IntegrationTests.Underwriting;
@@ -373,6 +374,34 @@ public sealed class ApiScenarioTests(SampleApiFixture fixture)
         var list = await fixture.Service().ListAsync(this.Underwriting, default);
         list.Where(a => a.Id == first.Id || a.Id == second.Id).Should().OnlyContain(a => a.LastMigration == UnderwritingDefinitionBuilder.LastMigration);
         (await fixture.Service().MigrateAllAsync(this.Underwriting, default)).Migrated.Should().Be(0, "a second run finds nothing behind");
+    }
+
+    // While a new version is rolled out, an aggregate it has stored must not keep the others from being migrated.
+    [Fact]
+    public async Task BatchMigration_LeavesAnAggregateFromANewerVersionAlone()
+    {
+        var legacy = await fixture.Service().CreateLegacyAsync(this.Underwriting, "importer", default);
+        var newer = await this.CreateAsync();
+        await using var session = fixture.Store.LightweightSession();
+        var document = (await session.LoadAsync<AggregateSnapshotDocument>(newer))!;
+        document.Snapshot.LastMigration = "from-the-future";
+        session.Store(document);
+        await session.SaveChangesAsync();
+        try
+        {
+            var result = await fixture.Service().MigrateAllAsync(this.Underwriting, default);
+
+            result.FromNewerVersion.Should().Be(1);
+            var list = (await fixture.Service().ListAsync(this.Underwriting, default)).ToDictionary(a => a.Id, a => a.LastMigration);
+            list[legacy.Id].Should().Be(UnderwritingDefinitionBuilder.LastMigration);
+            list[newer].Should().Be("from-the-future");
+        }
+        finally
+        {
+            // The other tests share the database.
+            session.Delete(document);
+            await session.SaveChangesAsync();
+        }
     }
 
     [Fact]

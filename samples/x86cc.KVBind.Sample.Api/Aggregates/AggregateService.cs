@@ -190,14 +190,16 @@ public sealed class AggregateService(IDocumentSession session, RequestTimings ti
             document.Id, null, new JsonObject(), null, document.Snapshot.Modified, user, document.Snapshot.LastMigration);
     }
 
-    /// <summary>Brings every stored aggregate of the model up to the newest migration.</summary>
+    /// <summary>Brings every stored aggregate of the model up to the newest migration, except those from a newer version.</summary>
     public async Task<MigrationBatchResponse> MigrateAllAsync(IAggregateModel model, CancellationToken cancellationToken)
     {
         var documents = await timings.MeasureAsync("load", () => session.Query<AggregateSnapshotDocument>()
             .Where(document => document.Model == model.Name)
             .ToListAsync(cancellationToken));
 
-        var behind = documents.Where(document => document.Snapshot.HasPendingMigrations(model.Definition)).ToList();
+        // One that a newer version of the API stored is not ours to migrate, and must not stop the others.
+        var known = documents.Where(document => !document.Snapshot.IsFromNewerVersion(model.Definition)).ToList();
+        var behind = known.Where(document => document.Snapshot.HasPendingMigrations(model.Definition)).ToList();
 
         // Drafts opened before the migration stay based on the old snapshot; keep it for those aggregates.
         var withDrafts = await timings.MeasureAsync("load", () => session.Query<AggregateDraftDocument>()
@@ -229,7 +231,7 @@ public sealed class AggregateService(IDocumentSession session, RequestTimings ti
         }
 
         await timings.MeasureAsync("persist", () => session.SaveChangesAsync(cancellationToken));
-        return new MigrationBatchResponse(documents.Count, behind.Count, commits, model.Definition.LastMigration);
+        return new MigrationBatchResponse(documents.Count, behind.Count, commits, model.Definition.LastMigration, documents.Count - known.Count);
     }
 
     // ── Drafts ───────────────────────────────────────────────────────────────────
