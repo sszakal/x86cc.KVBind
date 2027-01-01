@@ -28,6 +28,7 @@ public abstract class PostgresMartenTestBase : IAsyncLifetime
             options.Schema.For<IntegrationSnapshotDocument>().Identity(x => x.Id);
             options.Schema.For<IntegrationOverlayDocument>().Identity(x => x.Id);
             options.Schema.For<IntegrationCommitDocument>().Identity(x => x.Id);
+            this.Configure(options);
         });
     }
 
@@ -35,5 +36,9 @@ public abstract class PostgresMartenTestBase : IAsyncLifetime
     {
         this.Store.Dispose();
         await this.postgres.DisposeAsync();
+    }
+
+    protected virtual void Configure(StoreOptions options)
+    {
     }
 }

@@ -20,7 +20,7 @@ public abstract partial class KVNode : KVNodeBase
     // True once this node was removed or replaced, or lies inside something that was.
     internal bool IsDetached => this.isDetached;
 
-    private bool IsBound => this.Model is not null && this.Definition is not null;
+    internal bool IsBound => this.Model is not null && this.Definition is not null;
 
     internal override string GetCanonicalPath() => this.Model?.DataPath ?? string.Empty;
 

@@ -7,6 +7,13 @@ sidebar_position: 2
 
 KVBind produces three kinds of data — snapshots, commits and drafts — and leaves storing them to your application. Identity, ownership, concurrency and the choice of database are yours. This page describes what to store and how the pieces fit together; the [sample application](/samples) is a complete implementation on PostgreSQL with Marten.
 
+There are two ways to do it, and both store the same data:
+
+| | You store | Choose it when |
+| --- | --- | --- |
+| **Snapshots** (the rest of this page) | `KVSnapshot`, `KVCommit` and a draft's changes, in classes of your own | You want full control, or the smallest drafts |
+| **[Your own document with a state in it](#your-own-document-with-a-state-in-it)** | Your class, serialized as a whole | You want to search by field values, or keep data without a history next to the aggregate |
+
 ## What to store
 
 | Data | Type | Lifetime |
@@ -112,6 +119,99 @@ snapshot.Apply(commit);
 ```
 
 Two users can pass the stale check at the same moment, so protect the snapshot write with your store's optimistic concurrency (a version column, an ETag, Marten's `UseOptimisticConcurrency`). The losing request then rebases and tries again.
+
+## Your own document with a state in it
+
+The aggregate root can be part of an ordinary class that you serialize as a whole. That class holds what KVBind should not track:
+
+```csharp
+public class Order
+{
+    public Guid Id { get; set; }
+    public bool IsLocked { get; set; }          // no history, not in drafts
+    public OrderState State { get; set; }
+}
+
+public partial class OrderState : KVRootNode
+{
+    [KVBind("Customer")] public OrderCustomer Customer { get; } = new();
+
+    public string? CustomerName => this.Customer.Name;    // a copy to search by
+}
+```
+
+Tell the serializer about the state once, where the application starts:
+
+```csharp
+options.AddKVState<OrderState>(definition);      // System.Text.Json
+
+storeOptions.UseSystemTextJsonForSerialization(EnumStorage.AsString, Casing.CamelCase,                // Marten
+    json => json.AddKVState<OrderState>(definition));
+storeOptions.Schema.For<Order>().UseOptimisticConcurrency(true).Index(x => x.State.CustomerName);
+```
+
+From then on `[KVBind]` works like `[JsonIgnore]`: the values are written once, under `$state`. Properties of the state without a setter are written as copies, so `session.Query<Order>().Where(x => x.State.CustomerName == "Bob")` works. They are calculated again whenever the document is read, so they cannot contradict the data. A settable property in the state that is not `[KVBind]` would be lost; `AddKVState` rejects it.
+
+**Which data goes where?** What describes the order is a `[KVBind]` field. What describes how your application handles the order (a lock, an id in another system, the time of the last import) is a plain property of the document. Plain properties have no history: commits rebuild the state, never the rest of the document, so the document is their only source.
+
+### Drafts and commits
+
+```csharp
+// Open: the draft holds the committed data it starts from, and the user's changes
+var draft = new KVDraft<OrderState> { AggregateId = order.Id, User = "ann", State = order.State.OpenDraft("ann") };
+draft.State.Customer.Name = "Dora";             // also what draft.State.CustomerName now says
+
+// Commit, possibly days later
+var commit = draft.State.CreateCommit(DateTimeOffset.UtcNow);
+order.State.Apply(commit);                      // throws when someone else committed: rebase the draft first
+// In one transaction: save the order, append the commit, delete the draft.
+```
+
+- `KVDraft<TState>` is a document type of its own, so drafts never turn up among the orders. It contains the whole base state; store [snapshots](#loading-and-saving-a-draft) instead if that is too much for your documents.
+- Without a draft, edit `order.State` and call `order.State.Commit(timestamp)`. A document with uncommitted changes cannot be saved.
+- Use optimistic concurrency: a lock and a commit that are saved at the same moment change the same document.
+
+### When reading cannot bind the state
+
+Reading a document also binds its state, unless the state has to wait for something. The rest of the document can be used then, and using the state throws an error that says what to do:
+
+| `state.GetStatus()` | Why | What to do |
+| --- | --- | --- |
+| `Bound` | | nothing |
+| `NeedsMigration`, committed state | it was stored before the newest [migration](/workflows/migrations) | `state.Migrate()`, and save the commits it returns |
+| `NeedsMigration`, draft | it is based on the old layout | `draft.State.MigrateDraft(order.State)` |
+| `NeedsParent` | a [child](/workflows/inheritance) reads from its parent | load the parent yourself, then [`state.Bind(parent.State)`](#children) |
+| `Rebasing` | the draft was saved in the middle of a rebase | finish it on `state.GetOverlay()`, then `state.Bind().Recompute(rebase)` |
+
+Migrating is never done while reading: it creates commits, and those belong in the history.
+
+```csharp
+if (order.State.GetStatus() == KVStateStatus.NeedsMigration)
+{
+    var commits = order.State.Migrate();
+    // In one transaction: save the order, append the commits.
+}
+```
+
+When a migration has a `Prepare` phase, run `KVMigrator.MigrateBatchAsync` on `state.GetOverlay().Snapshot` instead, then call `state.Bind()`.
+
+### Children
+
+KVBind does not know which aggregate a [child](/workflows/inheritance)'s parent is, so store its id in the document. Inherited values are not stored with the child: bind it to its parent whenever you load it, or a draft of it.
+
+```csharp
+var child = new Order { Id = Guid.NewGuid(), ParentId = parent.Id, State = parent.State.CreateChild<OrderState>() };
+child.State.Commit(DateTimeOffset.UtcNow);
+
+// Later
+if (child.State.GetStatus() == KVStateStatus.NeedsParent)
+{
+    var parent = await session.LoadAsync<Order>(child.ParentId!.Value);
+    child.State.Bind(parent.State);
+}
+```
+
+The copies in the child's document are as old as the document. When an inherited value changes in the parent, the child shows the new one once it is bound, but a search still finds the child by the old one until it is saved again. Save the children after the parent changed, or search for the parent and then by `ParentId`.
 
 ## Migrating on read
 

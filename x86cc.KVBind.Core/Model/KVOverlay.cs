@@ -68,6 +68,11 @@ public sealed class KVOverlay
 
     public bool HasChanges => this.Changes.Count > 0;
 
+    internal KVSnapshot? InheritedSource => this.inheritedSource;
+
+    // Opened as a draft document (see KVStateExtensions.OpenDraft): stored with its changes.
+    internal bool IsDraft { get; set; }
+
     public static KVOverlay Create(KVSnapshot snapshot, string user) => new(snapshot, user);
 
     // ── Rebase operations ─────────────────────────────────────────────────────

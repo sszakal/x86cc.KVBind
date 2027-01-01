@@ -40,6 +40,11 @@ public abstract partial class KVNode
         this.Definition = null!;
     }
 
+    internal virtual InvalidOperationException NotBoundException() => new InvalidOperationException(
+        $"'{this.GetType().Name}' is not bound. " +
+        "Do not instantiate KVNode subclasses directly with 'new'. " +
+        "Use KVRootNode.Create<T>() for root nodes or collection.Create() for items.");
+
     protected virtual void Bind(KVModel model, KVNodeDefinition definition, KVNodeBase? parent = null)
     {
         ArgumentNullException.ThrowIfNull(model);
@@ -116,13 +121,7 @@ public abstract partial class KVNode
     {
         this.EnsureNotDetached();
 
-        if (!this.IsBound)
-        {
-            throw new InvalidOperationException(
-                $"'{this.GetType().Name}' is not bound. " +
-                "Do not instantiate KVNode subclasses directly with 'new'. " +
-                "Use KVRootNode.Create<T>() for root nodes or collection.Create() for items.");
-        }
+        if (!this.IsBound) throw this.NotBoundException();
     }
 
     private void DetachActiveNestedNodes()

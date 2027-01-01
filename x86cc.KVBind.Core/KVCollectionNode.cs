@@ -221,7 +221,7 @@ public class KVCollectionNode<TItem> : KVCollectionNodeBase, IEnumerable<TItem>
     public virtual IEnumerator<TItem> GetEnumerator()
     {
         this.EnsureNotDetached();
-        if (!this.IsBound) yield break;
+        if (!this.IsBound) throw new InvalidOperationException("The collection is not bound: the aggregate it belongs to was not created or bound yet.");
 
         foreach (var itemId in this.orderedItemIds)
         {

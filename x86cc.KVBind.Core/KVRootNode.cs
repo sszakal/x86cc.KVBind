@@ -17,6 +17,9 @@ public abstract class KVRootNode : KVNode
 
     internal KVReactionExecutionState ReactionExecutionState { get; } = new();
 
+    // Set when the state was read from JSON: what it is bound to, at once or later (see KVStateBinder).
+    internal (KVOverlay Overlay, KVNodeDefinition Definition)? Loaded { get; set; }
+
     public static TSelf Create<TSelf>(KVModelRoot model, KVNodeDefinition definition)
         where TSelf : KVRootNode, new()
     {
@@ -232,23 +235,7 @@ public abstract class KVRootNode : KVNode
         return KVValidationRuntime.Validate(this, this.GetValidationProfile());
     }
 
-    internal void AddPendingEvent(object domainEvent) => this.pendingEvents.Add(domainEvent);
-
-    protected override void Bind(KVModel model, KVNodeDefinition definition, KVNodeBase? parent = null)
-    {
-        if (parent is not null)
-            throw new InvalidOperationException("KVRootNode cannot be bound as a child node.");
-
-        if (model is not KVModelRoot)
-            throw new InvalidOperationException("KVRootNode must be bound to KVModelRoot.");
-
-        this.Definition = definition;
-        base.Bind(model, definition, parent);
-    }
-
-    protected virtual KVValidationProfile GetValidationProfile() => KVDefaultValidationProfile.Instance;
-
-    private static void ApplyInheritance(KVOverlay overlay, KVNodeDefinition definition, KVSnapshot? parentSnapshot)
+    internal static void ApplyInheritance(KVOverlay overlay, KVNodeDefinition definition, KVSnapshot? parentSnapshot)
     {
         ArgumentNullException.ThrowIfNull(overlay);
         ArgumentNullException.ThrowIfNull(definition);
@@ -266,6 +253,25 @@ public abstract class KVRootNode : KVNode
         if (parentSnapshot is not null)
             overlay.SetInheritance(parentSnapshot, definition.InheritedPrefixes);
     }
+
+    internal override InvalidOperationException NotBoundException() =>
+        this.Loaded is null ? base.NotBoundException() : Serialization.KVStateBinder.NotUsable(this, Serialization.KVStateBinder.StatusOf(this));
+
+    internal void AddPendingEvent(object domainEvent) => this.pendingEvents.Add(domainEvent);
+
+    protected override void Bind(KVModel model, KVNodeDefinition definition, KVNodeBase? parent = null)
+    {
+        if (parent is not null)
+            throw new InvalidOperationException("KVRootNode cannot be bound as a child node.");
+
+        if (model is not KVModelRoot)
+            throw new InvalidOperationException("KVRootNode must be bound to KVModelRoot.");
+
+        this.Definition = definition;
+        base.Bind(model, definition, parent);
+    }
+
+    protected virtual KVValidationProfile GetValidationProfile() => KVDefaultValidationProfile.Instance;
 
     private KVPatchResult RecordRecompute(IReadOnlyList<string> changedPaths)
     {
