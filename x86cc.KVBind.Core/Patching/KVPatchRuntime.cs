@@ -263,10 +263,10 @@ internal static class KVPatchOperationRegistry
 
             var itemsPath = KVPath.Combine(collection.Model.DataPath, "$items");
             if (string.Equals(KVPath.ParentPath(discardPath), collection.Model.DataPath, StringComparison.Ordinal)
-                && !KVMerge.LastSegment(discardPath).StartsWith('$'))
+                && !KVPath.LastSegment(discardPath).StartsWith('$'))
             {
                 // Discarding one item reverts that item's membership only.
-                EnsureItemRevertAllowed(collection, itemsPath, KVMerge.LastSegment(discardPath), operation);
+                EnsureItemRevertAllowed(collection, itemsPath, KVPath.LastSegment(discardPath), operation);
                 continue;
             }
 
@@ -282,7 +282,7 @@ internal static class KVPatchOperationRegistry
         var definition = collection.Definition;
         var isCurrent = collection.GetActiveItemIds().Contains(itemId, StringComparer.Ordinal);
         var isCommitted = collection.Model.Overlay.TryGetSnapshotValue(itemsPath, out var snapshotValue)
-                          && KVMerge.ExtractItemIds(snapshotValue).Contains(itemId, StringComparer.Ordinal);
+                          && KVItemList.Read(snapshotValue).Contains(itemId, StringComparer.Ordinal);
 
         if (isCurrent && !isCommitted && !definition.IsOperationAllowed(KVPatchOperations.Remove))
             throw Disallowed(KVPatchOperations.Remove, definition, operation);
@@ -296,7 +296,7 @@ internal static class KVPatchOperationRegistry
         var definition = collection.Definition;
         var current = collection.GetActiveItemIds();
         var snapshot = collection.Model.Overlay.TryGetSnapshotValue(itemsPath, out var snapshotValue)
-            ? KVMerge.ExtractItemIds(snapshotValue)
+            ? KVItemList.Read(snapshotValue)
             : [];
 
         var currentSet = new HashSet<string>(current, StringComparer.Ordinal);
@@ -348,7 +348,7 @@ internal static class KVPatchOperationRegistry
     {
         var itemsPath = KVPath.Combine(collection.Model.DataPath, "$items");
         var snapshotIds = collection.Model.Overlay.TryGetSnapshotValue(itemsPath, out var snapshotValue)
-            ? new HashSet<string>(KVMerge.ExtractItemIds(snapshotValue), StringComparer.Ordinal)
+            ? new HashSet<string>(KVItemList.Read(snapshotValue), StringComparer.Ordinal)
             : [];
 
         foreach (var itemId in collection.GetActiveItemIds())

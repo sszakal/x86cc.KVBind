@@ -1812,19 +1812,19 @@ public class RebaseTests
         var oursIds = ids[..100].Where((_, i) => i % 3 != 0).Concat(ids[100..].Reverse()).ToArray();
         var ours = new Dictionary<string, KVValue>(StringComparer.Ordinal) { ["Col/$items"] = Items(oursIds) };
 
-        var merged = KVMerge.ExtractItemIds(KVMerge.Merge(baseSnapshot, theirs, ours).MergedItemArrays["Col/$items"]);
+        var merged = KVItemList.Read(KVMerge.Merge(baseSnapshot, theirs, ours).MergedItemArrays["Col/$items"]);
 
         var expected = ids[..100].Reverse().Where(id => oursIds.Contains(id)).Concat(ids[100..].Reverse());
         merged.Should().Equal(expected);
     }
 
     [Fact]
-    public void ExtractItemIds_KeepsArrayOrderAndDropsLaterDuplicates()
+    public void ItemList_KeepsArrayOrderAndDropsLaterDuplicates()
     {
         using var document = System.Text.Json.JsonDocument.Parse("""["b","a","b"]""");
 
-        KVMerge.ExtractItemIds(Items("b", "a", "b")).Should().Equal("b", "a");
-        KVMerge.ExtractItemIds(KVValue.FromObject(document.RootElement.Clone())).Should().Equal("b", "a");
+        KVItemList.Read(Items("b", "a", "b")).Should().Equal("b", "a");
+        KVItemList.Read(KVValue.FromObject(document.RootElement.Clone())).Should().Equal("b", "a");
     }
 
     // ── $items arrays as they come back from JSON (object[] / JsonElement) ──
@@ -1847,9 +1847,9 @@ public class RebaseTests
 
     [Theory]
     [MemberData(nameof(ItemIdSources))]
-    public void ExtractItemIds_ReadsEachStoredShape(string shape, KVValue? value, string[] expected)
+    public void ItemList_ReadsEachStoredShape(string shape, KVValue? value, string[] expected)
     {
-        KVMerge.ExtractItemIds(value).Should().Equal(expected, because: shape);
+        KVItemList.Read(value).Should().Equal(expected, because: shape);
     }
 
     // ── Persisted in-progress rebase ─────────────────────────────────────────
@@ -1970,7 +1970,7 @@ public class RebaseTests
     private static string[] EffectiveItems(KVOverlay overlay, string path)
     {
         if (!overlay.TryGet(path, out var value) || value is null) return [];
-        return [.. KVMerge.ExtractItemIds(value)];
+        return [.. KVItemList.Read(value)];
     }
 
     // Test bridge: rebase against a target snapshot by deriving the single upstream commit that takes the

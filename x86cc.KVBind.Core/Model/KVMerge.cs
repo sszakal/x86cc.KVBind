@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using System.Linq;
-using System.Text.Json;
 
 namespace x86cc.KVBind.Core.Model;
 
@@ -29,8 +28,6 @@ public static class KVMerge
 {
     private const string TypeSegment = "$type";
 
-    private const string ItemsSegment = "$items";
-
     // What one side did to an object: a collection item, a nested node or a field group. The stored changes express
     // a deletion by a marker on the object or on one it is in, a missing $type, or an id gone from $items; only MineOf
     // and TheirsOf know them.
@@ -55,32 +52,6 @@ public static class KVMerge
         IReadOnlyDictionary<string, KVValue> theirs,
         IReadOnlyDictionary<string, KVValue> ours)
         => new MergeRun(baseSnapshot, theirs, ours).Run();
-
-    // ── Helpers ──────────────────────────────────────────────────────────────────
-
-    // Membership ids in array order, first occurrence wins. Order is part of the value: the merge
-    // rebuilds $items from these lists, so a set here would make collection order depend on hashing.
-    internal static List<string> ExtractItemIds(KVValue? value)
-    {
-        if (value is null || value == KVValue.Tombstone) return [];
-        IEnumerable<string> ids = value.Value switch
-        {
-            string[] arr => arr,
-            object[] arr => arr.OfType<string>(),
-            JsonElement je when je.ValueKind == JsonValueKind.Array =>
-                je.EnumerateArray().Select(e => e.GetString() ?? string.Empty).Where(s => s.Length > 0),
-            _ => []
-        };
-        return ids.Distinct(System.StringComparer.Ordinal).ToList();
-    }
-
-    internal static KVValue BuildItemsValue(IEnumerable<string> ids) => KVValue.FromObject(ids.ToArray());
-
-    internal static string LastSegment(string path)
-    {
-        var slash = path.LastIndexOf('/');
-        return slash < 0 ? path : path[(slash + 1)..];
-    }
 
     internal static bool ValueEquals(KVValue? a, KVValue? b)
     {
@@ -186,7 +157,7 @@ public static class KVMerge
             var (fields, objects) = this.changedByTheirs.NamesIn(path);
             foreach (var field in fields)
             {
-                if (field != ItemsSegment) this.MergeField(KVPath.Combine(path, field));
+                if (field != KVItemList.Key) this.MergeField(KVPath.Combine(path, field));
             }
 
             var items = this.ItemsOf(path);
@@ -365,13 +336,13 @@ public static class KVMerge
         // edited or got another type is told by its $type, like a nested node.
         private ItemLists? ItemsOf(string path)
         {
-            var key = KVPath.Combine(path, ItemsSegment);
+            var key = KVPath.Combine(path, KVItemList.Key);
             var isMineTouched = this.TryGetMine(key, out var own);
             if (!isMineTouched && !this.changedByTheirs.ContainsKey(key)) return null;
 
             var before = this.baseSnapshot.Data.GetValueOrDefault(key);
             this.theirs.TryGet(key, out var upstream);
-            return new ItemLists(ExtractItemIds(before), ExtractItemIds(isMineTouched ? own : before), ExtractItemIds(upstream), isMineTouched);
+            return new ItemLists(KVItemList.Read(before), KVItemList.Read(isMineTouched ? own : before), KVItemList.Read(upstream), isMineTouched);
         }
 
         // Builds the list for the default choices: upstream's order without what the draft removed, then the draft's
@@ -379,7 +350,7 @@ public static class KVMerge
         // upstream left the list alone, the draft's stands as it is.
         private void MergeItemList(string path, ItemLists items)
         {
-            var key = KVPath.Combine(path, ItemsSegment);
+            var key = KVPath.Combine(path, KVItemList.Key);
             var isUnchangedByTheirs = items.Theirs.SequenceEqual(items.Base, System.StringComparer.Ordinal);
             var merged = items.Mine;
             if (!isUnchangedByTheirs)
@@ -408,7 +379,7 @@ public static class KVMerge
             // differs from the target's, which otherwise shows through (but not in a replaced object). A deleted list that stays empty stays deleted.
             if (own == KVValue.Tombstone && merged.Count == 0) return;
             if (items.IsMineTouched || this.IsInReplaced(key) || !merged.SequenceEqual(items.Theirs, System.StringComparer.Ordinal))
-                this.mergedItemArrays[key] = BuildItemsValue(merged);
+                this.mergedItemArrays[key] = KVItemList.ToValue(merged);
         }
 
         // ── Entries ──────────────────────────────────────────────────────────────

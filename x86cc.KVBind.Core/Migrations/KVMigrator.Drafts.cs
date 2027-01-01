@@ -94,8 +94,7 @@ public static partial class KVMigrator
         foreach (var key in data.Keys)
         {
             live.Add(key);
-            for (var slash = key.IndexOf('/'); slash >= 0; slash = key.IndexOf('/', slash + 1))
-                live.Add(key[..slash]);
+            live.UnionWith(KVPath.Ancestors(key));
         }
 
         return live;
@@ -106,14 +105,7 @@ public static partial class KVMigrator
     // ancestors are never raised to, so a conflict stays on the field that was removed.
     private static string TopMostRemoved(KVDictionary from, string key, HashSet<string> live)
     {
-        for (var slash = key.IndexOf('/'); slash >= 0; slash = key.IndexOf('/', slash + 1))
-        {
-            var ancestor = key[..slash];
-            if (!live.Contains(ancestor) && IsObject(from, ancestor))
-                return ancestor;
-        }
-
-        return key;
+        return KVPath.Ancestors(key).FirstOrDefault(ancestor => !live.Contains(ancestor) && IsObject(from, ancestor)) ?? key;
     }
 
     private static bool IsObject(KVDictionary data, string path)
@@ -123,17 +115,6 @@ public static partial class KVMigrator
 
         var slash = path.LastIndexOf('/');
         return slash > 0 && data.ContainsKey(path[..slash] + "/$items");
-    }
-
-    private static bool HasTombstonedAncestor(KVDictionary changes, string key)
-    {
-        for (var slash = key.LastIndexOf('/'); slash > 0; slash = key.LastIndexOf('/', slash - 1))
-        {
-            if (changes.TryGetValue(key[..slash], out var value) && value == KVValue.Tombstone)
-                return true;
-        }
-
-        return false;
     }
 
     private static void RequireCurrentHead(KVSnapshot head, KVNodeDefinition definition)
@@ -346,13 +327,7 @@ public static partial class KVMigrator
             return data;
         }
 
-        private static bool IsRemovedBy(KVDictionary delta, string path)
-        {
-            if (delta.TryGetValue(path, out var exact) && exact == KVValue.Tombstone)
-                return true;
-
-            return HasTombstonedAncestor(delta, path);
-        }
+        private static bool IsRemovedBy(KVDictionary delta, string path) => delta.CoverOf(path) == KVDictionary.Cover.Deleted;
 
         private static Dictionary<KVValue, Queue<string>> MovedValues(KVDictionary delta)
         {

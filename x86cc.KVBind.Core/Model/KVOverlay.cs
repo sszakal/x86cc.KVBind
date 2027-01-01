@@ -490,16 +490,15 @@ public sealed class KVOverlay
     {
         if (!this.IsRemoved(path)) return;
 
-        for (var slash = path.IndexOf('/'); slash >= 0; slash = path.IndexOf('/', slash + 1))
-            this.ReviveRemovedPath(path[..slash]);
+        foreach (var ancestor in KVPath.Ancestors(path)) this.ReviveRemovedPath(ancestor);
     }
 
     // Whether every item and nested node the path lies in still is what it was in the snapshot.
     private bool IsInTheSameObjects(string path)
     {
-        for (var slash = path.IndexOf('/'); slash >= 0; slash = path.IndexOf('/', slash + 1))
+        foreach (var ancestor in KVPath.Ancestors(path))
         {
-            var typePath = KVPath.Combine(path[..slash], "$type");
+            var typePath = KVPath.Combine(ancestor, "$type");
             if (!this.Snapshot.TryGet(typePath, out var before)) continue;
             if (!this.TryGet(typePath, out var now) || !KVMerge.ValueEquals(before, now)) return false;
         }
@@ -598,7 +597,7 @@ public sealed class KVOverlay
         {
             if (this.Changes[path] is { } list && list != KVValue.Tombstone
                 && this.Snapshot.TryGet(path, out var baseList)
-                && KVMerge.ExtractItemIds(list).SequenceEqual(KVMerge.ExtractItemIds(baseList), StringComparer.Ordinal)
+                && KVItemList.AreSame(KVItemList.Read(list), KVItemList.Read(baseList))
                 && !this.IsInReplacedObject(path))
             {
                 this.Changes.Remove(path);
@@ -606,22 +605,9 @@ public sealed class KVOverlay
         }
     }
 
-    private bool IsInReplacedObject(string path)
-    {
-        if (this.IsInReplaced(path)) return true;
-
-        for (var slash = path.LastIndexOf('/'); slash > 0; slash = path.LastIndexOf('/', slash - 1))
-        {
-            var parent = path[..slash];
-            if (this.Changes.ContainsKey(KVPath.Combine(parent, "$type"))
-                || (this.Changes.TryGetValue(parent, out var value) && value == KVValue.Tombstone))
-            {
-                return true;
-            }
-        }
-
-        return false;
-    }
+    private bool IsInReplacedObject(string path) =>
+        this.IsInReplaced(path)
+        || KVPath.Ancestors(path).Any(ancestor => this.Changes.ContainsKey(KVPath.Combine(ancestor, "$type")) || this.Changes.HasTombstone(ancestor));
 
     private void ApplyResolution(KVConflict conflict)
     {
@@ -654,7 +640,7 @@ public sealed class KVOverlay
             case KVConflictResolution.Ours: // reject — pin the pre-rebase (base) state as a counter-edit.
                 this.ForceBaseSubtree(conflict.Path);
                 if (conflict.Kind == KVConflictKind.IncomingItem)
-                    this.SyncItemsArrayForIncomingReject(conflict);
+                    this.SetMembership(conflict.Path, this.IsInBase(conflict.Path));
                 break;
 
             default:
@@ -679,9 +665,9 @@ public sealed class KVOverlay
                 // Drop the draft's change(s) under this path so the target value shows through after the swap.
                 this.ShowThrough(conflict.Path, this.RebaseTarget!);
 
-                // For item-level DeleteEdit, also sync the $items membership array.
+                // An item the draft had deleted is back, one that upstream deleted is gone.
                 if (conflict.Kind == KVConflictKind.DeleteEdit)
-                    this.SyncItemsArrayForResolution(conflict);
+                    this.SetMembership(conflict.Path, isMember: conflict.OursValue is null);
                 break;
 
             case KVConflictResolution.Both:
@@ -700,64 +686,25 @@ public sealed class KVOverlay
     // draft has it. A list in an object that isNew has nothing to do with the snapshot's.
     private KVChangeKind? RevertItemMembership(string itemPath, bool isNew)
     {
-        var slash = itemPath.LastIndexOf('/');
-        if (slash <= 0)
-        {
-            return null;
-        }
+        var itemId = KVPath.LastSegment(itemPath);
+        if (itemId == itemPath || itemId.StartsWith('$')) return null; // a root member, or a reserved key ($items, $type)
 
-        var itemsPath = KVPath.Combine(itemPath[..slash], "$items");
-        var isInReplaced = this.IsInReplaced(itemsPath);
-        if ((!this.Changes.TryGetValue(itemsPath, out var draftItems) && !isInReplaced) || draftItems == KVValue.Tombstone)
-        {
-            return null; // the draft did not change this collection's membership
-        }
+        var listPath = KVItemList.PathFor(itemPath);
+        var isInReplaced = this.IsInReplaced(listPath);
+        if ((!this.Changes.TryGetValue(listPath, out var draftList) && !isInReplaced) || draftList == KVValue.Tombstone)
+            return null; // the draft did not change which items there are
 
-        var itemId = itemPath[(slash + 1)..];
-        if (itemId.StartsWith('$'))
-        {
-            return null; // a reserved key ($items, $type), not an item
-        }
-
-        var current = KVMerge.ExtractItemIds(draftItems);
-        var committed = !isNew && this.Snapshot.TryGet(itemsPath, out var snapshotItems) ? KVMerge.ExtractItemIds(snapshotItems) : [];
+        var current = KVItemList.Read(draftList);
+        var committed = !isNew && this.Snapshot.TryGet(listPath, out var snapshotList) ? KVItemList.Read(snapshotList) : [];
         var isCurrent = current.Contains(itemId, StringComparer.Ordinal);
-        var isCommitted = committed.Contains(itemId, StringComparer.Ordinal);
+        if (isCurrent == committed.Contains(itemId, StringComparer.Ordinal)) return null; // only edited: it keeps its place
 
-        KVChangeKind? reverted;
-        if (isCurrent && !isCommitted)
-        {
-            current.Remove(itemId);
-            reverted = KVChangeKind.Removed;
-        }
-        else if (!isCurrent && isCommitted)
-        {
-            // Back after the nearest committed predecessor that is still a member, else at the start.
-            var index = 0;
-            for (var i = committed.IndexOf(itemId) - 1; i >= 0; i--)
-            {
-                var at = current.IndexOf(committed[i]);
-                if (at >= 0)
-                {
-                    index = at + 1;
-                    break;
-                }
-            }
+        if (isCurrent) current.Remove(itemId);
+        else KVItemList.Restore(current, committed, itemId);
 
-            current.Insert(index, itemId);
-            reverted = KVChangeKind.Added;
-        }
-        else
-        {
-            return null; // only edited: it keeps its place
-        }
-
-        if (!isInReplaced && current.SequenceEqual(committed, StringComparer.Ordinal))
-            this.Changes.Remove(itemsPath);
-        else
-            this.Changes[itemsPath] = KVMerge.BuildItemsValue(current);
-
-        return reverted;
+        if (!isInReplaced && KVItemList.AreSame(current, committed)) this.Changes.Remove(listPath);
+        else this.Changes[listPath] = KVItemList.ToValue(current);
+        return isCurrent ? KVChangeKind.Removed : KVChangeKind.Added;
     }
 
     // Replace the whole subtree with ours, i.e. with the draft's pre-rebase view of it: the draft's own
@@ -799,68 +746,26 @@ public sealed class KVOverlay
         }
     }
 
-    // $items fixup when an incoming collection-membership change is rejected.
-    //   Incoming add  (base empty under item path): reject → remove the id from our merged $items.
-    //   Incoming remove (base present under item path): reject → add the id back to our merged $items.
-    private void SyncItemsArrayForIncomingReject(KVConflict conflict)
+    // Brings an item's place in its collection's list in line with a decision. The draft's list is the merged one; without
+    // it the target's shows through, or nothing does in a replaced object. Does nothing for a path that is no item.
+    private void SetMembership(string itemPath, bool isMember)
     {
-        var parentPath = KVPath.ParentPath(conflict.Path);
-        var itemsPath = KVPath.Combine(parentPath, "$items");
-        var itemId = KVMerge.LastSegment(conflict.Path);
+        var listPath = KVItemList.PathFor(itemPath);
+        var itemId = KVPath.LastSegment(itemPath);
+        var targetList = this.RebaseTarget!.Data.GetValueOrDefault(listPath);
+        var isItem = KVItemList.Read(targetList).Contains(itemId, StringComparer.Ordinal)
+                     || KVItemList.Read(this.Snapshot.Data.GetValueOrDefault(listPath)).Contains(itemId, StringComparer.Ordinal);
+        if (!isItem) return;
 
-        // No draft entry means the merge left membership to the target, so start the repair from the target's. In a
-        // replaced object it means an empty list.
-        if (!this.Changes.TryGetValue(itemsPath, out var currentItems) && !this.IsInReplaced(itemsPath))
-            this.RebaseTarget!.Data.TryGetValue(itemsPath, out currentItems);
-        var ids = KVMerge.ExtractItemIds(currentItems);
+        if (!this.Changes.TryGetValue(listPath, out var list) && !this.IsInReplaced(listPath)) list = targetList;
+        var ids = KVItemList.Read(list);
+        if (ids.Contains(itemId, StringComparer.Ordinal) == isMember) return;
 
-        // Decided by base membership rather than by data under the item path: an item can have no fields.
-        this.Snapshot.Data.TryGetValue(itemsPath, out var baseItems);
-        var wasIncomingAdd = !KVMerge.ExtractItemIds(baseItems).Contains(itemId, System.StringComparer.Ordinal);
-
-        if (wasIncomingAdd)
-            ids.Remove(itemId);
-        else if (!ids.Contains(itemId, System.StringComparer.Ordinal))
-            ids.Add(itemId);
-
-        this.Changes[itemsPath] = KVMerge.BuildItemsValue(ids);
+        if (isMember) ids.Add(itemId);
+        else ids.Remove(itemId);
+        this.Changes[listPath] = KVItemList.ToValue(ids);
     }
 
-    // Keeps the $items membership array consistent when a Theirs resolution is applied to an
-    // item-level DeleteEdit conflict.
-    //
-    // Case A (OursValue == null — we tombstoned the item, target edited it):
-    //   Theirs = restore the item. The Theirs branch already removed our tombstone. We also
-    //   need to add the item back into our $items array so the collection shows it.
-    //
-    // Case B (OursValue != null — target deleted the item, we edited it):
-    //   Theirs = accept the deletion. The Theirs branch removed our field edits. We also need
-    //   to remove the item from our $items array so the collection no longer shows it.
-    private void SyncItemsArrayForResolution(KVConflict conflict)
-    {
-        var parentPath = KVPath.ParentPath(conflict.Path);
-        var itemsPath = KVPath.Combine(parentPath, "$items");
-        var itemId = KVMerge.LastSegment(conflict.Path);
-
-        // Without a draft entry the target's list shows through, or the path is no item at all. In a replaced object
-        // it means that the list the snapshot had is empty.
-        if (!this.Changes.TryGetValue(itemsPath, out var currentItems) && !(this.IsInReplaced(itemsPath) && this.Snapshot.Data.ContainsKey(itemsPath)))
-            return;
-
-        var ids = KVMerge.ExtractItemIds(currentItems);
-
-        if (conflict.OursValue is null)
-        {
-            // Case A Theirs: add the item back.
-            if (!ids.Contains(itemId, System.StringComparer.Ordinal))
-                ids.Add(itemId);
-        }
-        else
-        {
-            // Case B Theirs: remove the item.
-            ids.Remove(itemId);
-        }
-
-        this.Changes[itemsPath] = KVMerge.BuildItemsValue(ids);
-    }
+    private bool IsInBase(string itemPath) =>
+        KVItemList.Read(this.Snapshot.Data.GetValueOrDefault(KVItemList.PathFor(itemPath))).Contains(KVPath.LastSegment(itemPath), StringComparer.Ordinal);
 }

@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 
 namespace x86cc.KVBind.Core.Model;
 
@@ -80,5 +81,14 @@ internal static class KVPath
         ArgumentNullException.ThrowIfNull(path);
         var slash = path.LastIndexOf('/');
         return slash < 0 ? string.Empty : path[..slash];
+    }
+
+    public static string LastSegment(string path) => path[(path.LastIndexOf('/') + 1)..];
+
+    // What a path lies in, from the outside in: "a" and "a/b" for "a/b/c".
+    public static IEnumerable<string> Ancestors(string path)
+    {
+        for (var slash = path.IndexOf('/'); slash >= 0; slash = path.IndexOf('/', slash + 1))
+            yield return path[..slash];
     }
 }
