@@ -30,6 +30,9 @@ internal sealed class KVMigrationList
 
     public KVMigration this[int position] => this.migrations[position];
 
+    /// <summary>Whether the migration is registered; null (the data had none) always counts.</summary>
+    public bool Knows(string? lastMigration) => lastMigration is null || this.positions.ContainsKey(lastMigration);
+
     /// <summary>How many migrations the data has had: the position of the first pending one.</summary>
     public int CountApplied(string? lastMigration)
     {

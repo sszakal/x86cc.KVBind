@@ -67,6 +67,7 @@ internal static class KVStateBinder
         if (root.IsBound) return KVStateStatus.Bound;
         if (root.LoadedDraft is not null) return KVStateStatus.NeedsBase;
         if (root.Loaded is not var (overlay, definition)) return KVStateStatus.Empty;
+        if (overlay.Snapshot.IsFromNewerVersion(definition)) return KVStateStatus.FromNewerVersion;
         if (overlay.Snapshot.HasPendingMigrations(definition)) return KVStateStatus.NeedsMigration;
         if (overlay.IsRebasing) return KVStateStatus.Rebasing;
         return overlay is { IsMarkedChild: true, HasInheritance: false } ? KVStateStatus.NeedsParent : KVStateStatus.ReadyToBind;
@@ -105,6 +106,8 @@ internal static class KVStateBinder
             $"The draft '{root.GetType().Name}' was stored before the newest migration. Move it onto the migrated aggregate (KVDocuments.MigrateDraftsAsync).",
         KVStateStatus.NeedsMigration =>
             $"'{root.GetType().Name}' has pending migrations. Run them (KVDocuments.MigrateAsync) and save the commits it returns.",
+        KVStateStatus.FromNewerVersion =>
+            $"'{root.GetType().Name}' last had the migration '{root.Loaded?.Overlay.Snapshot.LastMigration}', which is not registered. It was stored by a newer version of the application, or the migration was removed or renamed.",
         KVStateStatus.ReadyToBind => $"'{root.GetType().Name}' is not bound yet. Call Bind().",
         KVStateStatus.NeedsParent => $"'{root.GetType().Name}' inherits from a parent. Call Bind(parent).",
         KVStateStatus.Rebasing => $"The draft '{root.GetType().Name}' is being rebased. Finish the rebase (GetOverlay().FinishRebase()), then call Bind().",

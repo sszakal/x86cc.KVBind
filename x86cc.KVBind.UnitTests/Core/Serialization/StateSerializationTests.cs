@@ -422,6 +422,39 @@ public sealed class StateSerializationTests
         order.State.CustomerName.Should().Be("Ann's choice");
     }
 
+    // While a new version is being rolled out, the old one still runs and finds what the new one has stored.
+    [Fact]
+    public async Task ADocumentFromANewerVersion_DoesNotKeepTheOthersFromBeingRead()
+    {
+        var newer = Options(OrderState.Build([Retitle("future")]));
+        var migrated = JsonSerializer.Deserialize<Order>(JsonSerializer.Serialize(Committed(), Json), newer)!;
+        await KVDocuments.MigrateAsync([migrated]);
+        var found = $"[{JsonSerializer.Serialize(Committed(), Json)},{JsonSerializer.Serialize(migrated, newer)}]";
+
+        var orders = JsonSerializer.Deserialize<List<Order>>(found, Json)!;
+
+        orders[0].State.Title.Should().Be("Pumps");
+        orders[1].IsLocked.Should().BeTrue();
+        orders[1].State.GetStatus().Should().Be(KVStateStatus.FromNewerVersion);
+        ((Action)(() => _ = orders[1].State.Title)).Should().Throw<InvalidOperationException>().WithMessage("*'future'*newer version*");
+        ((Action)(() => orders[1].State.Bind())).Should().Throw<InvalidOperationException>();
+        ((Action)(() => JsonSerializer.Serialize(orders[1], Json))).Should().Throw<InvalidOperationException>("this version cannot know what it would save");
+        (await KVDocuments.MigrateAsync(orders)).Select(order => order.Commits.Count).Should().Equal([0, 0], "nor does it keep the others from being migrated");
+        orders[1].State.GetStatus().Should().Be(KVStateStatus.FromNewerVersion);
+    }
+
+    [Fact]
+    public async Task ADraftFromANewerVersion_SaysSoToo()
+    {
+        var newer = new JsonSerializerOptions().AddKVState<OrderState>(OrderState.Build([Retitle("future")]));
+        var order = JsonSerializer.Deserialize<Order>(JsonSerializer.Serialize(Committed(), Json), newer)!;
+        await KVDocuments.MigrateAsync([order]);
+
+        var draft = JsonSerializer.Deserialize<OrderDraft>(JsonSerializer.Serialize(Draft(order), newer), JsonWithBase)!;
+
+        draft.State.GetStatus().Should().Be(KVStateStatus.FromNewerVersion);
+    }
+
     // ── Inheritance ──────────────────────────────────────────────────────────
 
     [Fact]

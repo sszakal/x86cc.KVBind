@@ -28,7 +28,18 @@ public static class KVSnapshotMigrationExtensions
     }
 
     /// <summary>
-    /// Whether migrations were registered after the last one the snapshot had. Throws when that one is not registered:
+    /// Whether the last migration the snapshot had is not registered: a newer version of the application stored it, or the
+    /// migration was removed or renamed. This version does not know the layout of the data.
+    /// </summary>
+    public static bool IsFromNewerVersion(this KVSnapshot snapshot, KVNodeDefinition definition)
+    {
+        ArgumentNullException.ThrowIfNull(snapshot);
+        ArgumentNullException.ThrowIfNull(definition);
+        return !definition.MigrationList.Knows(snapshot.LastMigration);
+    }
+
+    /// <summary>
+    /// Whether migrations were registered after the last one the snapshot had. Throws when that one is not registered (see <see cref="IsFromNewerVersion"/>):
     /// the data was stored by a newer version of the application, or the migration was removed or renamed.
     /// </summary>
     public static bool HasPendingMigrations(this KVSnapshot snapshot, KVNodeDefinition definition)

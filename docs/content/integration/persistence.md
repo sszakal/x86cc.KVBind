@@ -233,6 +233,7 @@ Reading a document also binds its state, unless the state has to wait for someth
 | `NeedsMigration`, draft | it is based on the old layout | migrate the order, then `KVDocuments.MigrateDraftsAsync` |
 | `NeedsBase` | a draft that [shares its base](#drafts-of-large-aggregates) | `TryAttachBase`, `AttachBase` |
 | `ReadyToBind` | you migrated its snapshot yourself | `state.Bind()` |
+| `FromNewerVersion` | a newer version of your application stored it, for example while you roll one out | leave it alone: this version can neither use nor save it |
 | `NeedsParent` | a [child](/workflows/inheritance) reads from its parent | load the parent yourself, then [`state.Bind(parent.State)`](#children) |
 | `Rebasing` | the draft was saved in the middle of a rebase | finish it on `state.GetOverlay()`, then `state.Bind().Recompute(rebase)` |
 

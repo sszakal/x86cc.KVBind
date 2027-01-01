@@ -16,6 +16,7 @@ public static class KVDocuments
     /// prepares once for all documents that need it. Pass a child together with its parent, and bind the child to it
     /// afterwards; a child's own data is migrated here, what it inherits with the parent. Returns every document with its
     /// commits, in the order given, to be saved together. When it fails, no state has changed.
+    /// A state from a newer version of the application is left alone.
     /// </summary>
     /// <exception cref="InvalidOperationException">A state is a draft (see <see cref="MigrateDraftsAsync"/>) or holds no data.</exception>
     public static async Task<IReadOnlyList<KVMigratedDocument<TDocument>>> MigrateAsync<TDocument>(
@@ -34,7 +35,7 @@ public static class KVDocuments
         // On copies, so that states of several models change together or not at all.
         var work = documents.Select(document => (document.State, Subject: new KVMigrationSubject { Key = document.Key, Snapshot = document.State.GetOverlay().Snapshot.Clone() })).ToList();
         var commits = new Dictionary<KVMigrationSubject, IReadOnlyList<KVCommit>>(ReferenceEqualityComparer.Instance);
-        foreach (var model in work.GroupBy(entry => KVStateBinder.DefinitionOf(entry.State), entry => entry.Subject))
+        foreach (var model in work.Where(entry => entry.State.GetStatus() != KVStateStatus.FromNewerVersion).GroupBy(entry => KVStateBinder.DefinitionOf(entry.State), entry => entry.Subject))
         {
             var subjects = model.ToList();
             var results = await KVMigrator.MigrateBatchAsync(subjects, model.Key, cancellationToken: cancellationToken).ConfigureAwait(false);
@@ -49,7 +50,7 @@ public static class KVDocuments
             if (state.GetStatus() == KVStateStatus.ReadyToBind) KVStateBinder.BindNow(state);
         }
 
-        return documents.Zip(work, (document, entry) => new KVMigratedDocument<TDocument>(document, commits[entry.Subject]) { Replaced = replaced.GetValueOrDefault(entry.Subject) }).ToList();
+        return documents.Zip(work, (document, entry) => new KVMigratedDocument<TDocument>(document, commits.GetValueOrDefault(entry.Subject, [])) { Replaced = replaced.GetValueOrDefault(entry.Subject) }).ToList();
     }
 
     /// <summary>

@@ -18,6 +18,12 @@ public enum KVStateStatus
     /// </summary>
     NeedsMigration,
 
+    /// <summary>
+    /// It had a migration this version of the application does not have: a newer version stored it, or the migration was
+    /// removed or renamed. This version can neither use nor save it; the rest of the document can be read.
+    /// </summary>
+    FromNewerVersion,
+
     /// <summary>It inherits from a parent: bind it with the parent (<c>state.Bind(parent)</c>).</summary>
     NeedsParent,
 
