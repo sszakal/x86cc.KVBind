@@ -415,6 +415,7 @@ public sealed class KVOverlay
             PreviousCommitId = this.BaseCommitId,
             User = this.User,
             Timestamp = timestamp,
+            InitialMigration = this.Snapshot.InitialMigration,
             Changes = new KVDictionary(this.Changes)
         };
     }

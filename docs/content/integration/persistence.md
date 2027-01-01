@@ -24,7 +24,9 @@ There are two ways to do it, and both store the same data:
 | A rebase in progress (optional) | `KVOverlay.RebaseTarget` and `KVOverlay.Conflicts` | while the user reviews the rebase |
 | Pending [domain events](/behavior/domain-events) of an open draft (optional) | your event objects | until the draft is committed or discarded |
 
-A snapshot can always be rebuilt by applying its commit chain, oldest first, to `definition.NewSnapshot()`, so the commits are the source of truth and the snapshot is a cache of their result. Most applications still store the snapshot, because loading one document is cheaper than replaying a long history.
+A snapshot can always be rebuilt from the aggregate's commits with `KVSnapshot.FromCommits(commits)`, so the commits are the source of truth and the snapshot is a cache of their result. Most applications still store the snapshot, because loading one document is cheaper than replaying a long history.
+
+`FromCommits` takes all commits of one aggregate, in any order, and fails when one is missing. Do not replay them on `definition.NewSnapshot()` yourself: that counts as fully migrated, so a migration the data has not had yet would never run. Data that was stored without a commit (for example imported) is in no commit and cannot be rebuilt.
 
 ## JSON format
 
@@ -98,7 +100,7 @@ if (draft.IsRebasing && draft.RebaseTarget is not null)
 var agreement = KVRootNode.Create<Agreement>(overlay, definition);
 ```
 
-While the draft is up to date, its base snapshot is simply the aggregate's current snapshot. Once someone else commits, the draft still needs the snapshot *as it was* at its base commit. Either keep a copy of the superseded snapshot keyed by commit id while drafts depend on it (what the sample does), or rebuild it by replaying the commit chain up to `BaseCommitId`.
+While the draft is up to date, its base snapshot is simply the aggregate's current snapshot. Once someone else commits, the draft still needs the snapshot *as it was* at its base commit. Either keep a copy of the superseded snapshot keyed by commit id while drafts depend on it (what the sample does), or rebuild it: `KVSnapshot.FromCommits(commits, baseCommitId)`.
 
 Copy dictionaries and snapshots (`new KVDictionary(...)`, `Clone()`) when moving them between your documents and an overlay, so that edits to one do not leak into a tracked document.
 
@@ -217,7 +219,7 @@ session.Store(new OrderBase { Id = replaced.LastCommitId.Value, OrderId = order.
 - KVBind hands out the replaced snapshot and checks that a draft gets the right one; storing and deleting it is up to you. Deleting on the next commit is enough: one snapshot that nobody uses may remain per order.
 - Keep the replaced snapshot even when you see no draft that needs it. Someone may be opening one at that moment.
 - `Commit(user, timestamp, out var replaced)` and the `Replaced` of `KVDocuments.MigrateAsync` give you the snapshot that a commit without a draft, or a migration, replaced.
-- A snapshot that is missing can be [rebuilt](#what-to-store) from the order's commits up to `BaseCommitId`.
+- A snapshot that is missing can be rebuilt from the order's commits: `KVSnapshot.FromCommits(commits, draft.BaseCommitId)`.
 - Drafts stored with and without their base can both be read, so you can change the setting at any time. `TryAttachBase` returns true for a draft that has its base.
 
 ### When reading cannot bind the state

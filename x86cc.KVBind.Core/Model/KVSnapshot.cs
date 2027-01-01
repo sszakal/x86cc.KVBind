@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 
 namespace x86cc.KVBind.Core.Model;
 
@@ -27,6 +28,45 @@ public sealed class KVSnapshot
     public string? LastMigration { get; set; }
 
     public KVDictionary Data { get; set; } = new();
+
+    // What the next commit has to record when it is the first one.
+    internal string? InitialMigration => this.LastCommitId is null ? this.LastMigration : null;
+
+    /// <summary>
+    /// Rebuilds the snapshot of an aggregate from its commits, in any order: as it is after the last one, or as it was
+    /// after <paramref name="upToCommitId"/>. Migrations that had not run by then are pending.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">
+    /// The commits are not the whole history up to there: one is missing, or the aggregate had data before its first commit.
+    /// </exception>
+    public static KVSnapshot FromCommits(IEnumerable<KVCommit> commits, Guid? upToCommitId = null)
+    {
+        ArgumentNullException.ThrowIfNull(commits);
+
+        var following = commits.ToLookup(commit => commit.PreviousCommitId);
+        var left = following.Sum(group => group.Count());
+        var snapshot = new KVSnapshot();
+        while (snapshot.LastCommitId is null || snapshot.LastCommitId != upToCommitId)
+        {
+            var next = following[snapshot.LastCommitId].ToList();
+            if (next.Count == 0) break;
+            if (next.Count > 1) throw new InvalidOperationException($"Two commits follow '{snapshot.LastCommitId}'; the commits are not one aggregate's history.");
+
+            if (snapshot.LastCommitId is null)
+            {
+                // Migrating comes first only where there was data already, which no commit holds.
+                if (next[0].MigrationId is not null) throw new InvalidOperationException("The first commit is a migration, so the aggregate had data that is in no commit.");
+                snapshot.Created = next[0].Timestamp;
+                snapshot.CreatedBy = next[0].User;
+            }
+
+            snapshot.Apply(next[0]);
+            left--;
+        }
+
+        var isComplete = upToCommitId is null ? left == 0 && snapshot.LastCommitId is not null : snapshot.LastCommitId == upToCommitId;
+        return isComplete ? snapshot : throw new InvalidOperationException($"A commit is missing after '{snapshot.LastCommitId}'.");
+    }
 
     public KVSnapshot Clone()
     {
@@ -72,6 +112,9 @@ public sealed class KVSnapshot
         {
             throw new InvalidOperationException("Commit does not continue the snapshot commit chain.");
         }
+
+        if (this.LastCommitId is null && commit.InitialMigration is not null)
+            this.LastMigration = commit.InitialMigration;
 
         foreach (var (path, value) in commit.Changes)
         {

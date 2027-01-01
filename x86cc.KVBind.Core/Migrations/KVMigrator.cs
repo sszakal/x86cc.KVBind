@@ -208,6 +208,7 @@ public static partial class KVMigrator
             Title = $"Migration: {migration.Id}",
             Description = migration.Description,
             MigrationId = migration.Id,
+            InitialMigration = working.InitialMigration,
             Changes = delta
         };
     }

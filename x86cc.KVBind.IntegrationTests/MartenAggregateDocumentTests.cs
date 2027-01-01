@@ -62,9 +62,8 @@ public sealed class MartenAggregateDocumentTests : PostgresMartenTestBase
             (await session.Query<SalesOrderDraft>().CountAsync()).Should().Be(0);
 
             // The commits rebuild the state; what is not [KVBind] only the document has.
-            var rebuilt = SalesOrderState.Schema.NewSnapshot();
-            var commits = (await session.Query<SalesOrderCommit>().Where(x => x.OrderId == order.Id).ToListAsync()).Select(x => x.Commit).ToList();
-            rebuilt.Apply(commits.OrderBy(commit => commit.PreviousCommitId is not null));
+            var commits = await session.Query<SalesOrderCommit>().Where(x => x.OrderId == order.Id).ToListAsync();
+            var rebuilt = KVSnapshot.FromCommits(commits.Select(x => x.Commit));
             rebuilt.Data.Should().BeEquivalentTo(order.State.GetOverlay().Snapshot.Data);
         }
     }

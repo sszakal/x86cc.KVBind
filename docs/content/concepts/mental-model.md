@@ -52,7 +52,7 @@ var commit = agreement.CreateCommit(DateTimeOffset.UtcNow);
 snapshot.Apply(commit);
 ```
 
-Applications own persistence of snapshots, overlays and commits. A snapshot can always be rebuilt by applying its commit chain to an empty snapshot, and an overlay can be stored as just its changes plus the id of the commit it is based on.
+Applications own persistence of snapshots, overlays and commits. A snapshot can always be rebuilt from its commits (`KVSnapshot.FromCommits`), and an overlay can be stored as just its changes plus the id of the commit it is based on.
 
 ## Canonical storage, flexible layout
 

@@ -38,6 +38,56 @@ public class MigrationCommitTests
         before.Data.Should().BeEquivalentTo(snapshot.Data);
     }
 
+    // Created before "late" was registered, then edited: rebuilding must not count "late" as done.
+    [Fact]
+    public void ARebuiltSnapshot_StillNeedsTheMigrationsTheDataHasNotHad()
+    {
+        var early = KVMigration.Define("early", m => m.Backfill(KVTarget.Root.Seg("A"), _ => "a"));
+        var late = KVMigration.Define("late", m => m.Backfill(KVTarget.Root.Seg("B"), _ => "b"));
+        var old = Registered(early);
+        var current = Registered(early, late);
+        var (snapshot, commits) = Created(old);
+
+        var rebuilt = KVSnapshot.FromCommits(Stored(commits));
+
+        rebuilt.LastMigration.Should().Be("early");
+        rebuilt.HasPendingMigrations(current).Should().BeTrue();
+        commits.AddRange(MigrateNow.Snapshot(snapshot, current));
+        rebuilt = KVSnapshot.FromCommits(Stored(commits));
+        rebuilt.HasPendingMigrations(current).Should().BeFalse();
+        rebuilt.Data.Should().BeEquivalentTo(snapshot.Data);
+        (rebuilt.LastCommitId, rebuilt.Created, rebuilt.CreatedBy).Should().Be((snapshot.LastCommitId, commits[0].Timestamp, "ann"));
+    }
+
+    [Fact]
+    public void ASnapshot_IsRebuiltAsItWasAtACommit_AndBeforeAnyMigrationExisted()
+    {
+        var (snapshot, commits) = Created(Registered());
+        var then = snapshot.Clone();
+        var current = Registered(KVMigration.Define("first", m => m.Backfill(KVTarget.Root.Seg("Title"), _ => "migrated", overwrite: true)));
+        commits.AddRange(MigrateNow.Snapshot(snapshot, current));
+
+        var rebuilt = KVSnapshot.FromCommits(Stored(commits), then.LastCommitId);
+
+        rebuilt.Data.Should().BeEquivalentTo(then.Data);
+        rebuilt.LastMigration.Should().BeNull();
+        rebuilt.HasPendingMigrations(current).Should().BeTrue();
+    }
+
+    [Fact]
+    public void AnIncompleteHistory_IsNotRebuilt()
+    {
+        var (snapshot, commits) = Created(Registered());
+        var withoutCommits = new KVSnapshot { Data = new KVDictionary { ["Title"] = "imported" } };
+        var migration = MigrateNow.Snapshot(withoutCommits, Registered(KVMigration.Define("first", _ => { })));
+
+        ((Action)(() => KVSnapshot.FromCommits([commits[0], commits[2]]))).Should().Throw<InvalidOperationException>().WithMessage("*missing*");
+        ((Action)(() => KVSnapshot.FromCommits(commits.Take(2), snapshot.LastCommitId))).Should().Throw<InvalidOperationException>().WithMessage("*missing*");
+        ((Action)(() => KVSnapshot.FromCommits([]))).Should().Throw<InvalidOperationException>();
+        ((Action)(() => KVSnapshot.FromCommits([.. commits, .. Created(Registered()).Commits]))).Should().Throw<InvalidOperationException>().WithMessage("*not one aggregate's history*");
+        ((Action)(() => KVSnapshot.FromCommits(migration))).Should().Throw<InvalidOperationException>().WithMessage("*in no commit*");
+    }
+
     [Fact]
     public async Task WhenAMigrationFails_TheSnapshotsAreAsBefore()
     {
@@ -475,6 +525,33 @@ public class MigrationCommitTests
         snapshot.Data["Claimant/Name"] = "Alice";
         return snapshot;
     }
+
+    private static KVNodeDefinition Registered(params KVMigration[] migrations)
+    {
+        var definition = new KVNodeDefinition { SubSegmentPath = string.Empty };
+        definition.Migrations.AddRange(migrations);
+        return definition;
+    }
+
+    // Three commits: the first creates the aggregate.
+    private static (KVSnapshot Snapshot, List<KVCommit> Commits) Created(KVNodeDefinition definition)
+    {
+        var snapshot = definition.NewSnapshot();
+        var commits = new List<KVCommit>();
+        for (var i = 1; i <= 3; i++)
+        {
+            var overlay = KVOverlay.Create(snapshot, i == 1 ? "ann" : "bob");
+            overlay.Set("Title", new KVValue<string>($"v{i}"));
+            commits.Add(overlay.ToCommit(new DateTimeOffset(2027, 1, i, 0, 0, 0, TimeSpan.Zero)));
+            snapshot.Apply(commits[^1]);
+        }
+
+        return (snapshot, commits);
+    }
+
+    // As a database returns them: from JSON, and in any order.
+    private static IEnumerable<KVCommit> Stored(IEnumerable<KVCommit> commits) =>
+        commits.Reverse().Select(commit => System.Text.Json.JsonSerializer.Deserialize<KVCommit>(System.Text.Json.JsonSerializer.Serialize(commit))!);
 
     private sealed class MigrationRootNode : KVRootNode
     {
