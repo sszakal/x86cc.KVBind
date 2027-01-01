@@ -655,8 +655,10 @@ builder.Migration("2026-04-15-person-to-company", m => m.ReplaceNestedType(
 
 ```csharp
 // Brings the snapshot up to the newest registered migration — one chained commit per pending migration.
-var commits = KVMigrator.Migrate(snapshot, definition);
+var commits = await KVMigrator.MigrateAsync(id, snapshot, definition);
 ```
+
+Migrating is always asynchronous, because any migration may have a `Prepare` phase that loads data, by the id you pass.
 
 Only migrations registered after the snapshot's `LastMigration` run, each as its own commit; a snapshot that had the newest one does nothing. Applied migrations never re-run and the check is one lookup (`snapshot.HasPendingMigrations(definition)`), so the list stays cheap no matter how long it grows.
 
@@ -676,7 +678,7 @@ For large data sets, `KVMigrator.MigrateBatchAsync` runs an optional async **pre
 builder.Migration("2026-05-06-rates", m => m
     .Prepare((subset, ct) => LoadRatesAsync(subset.Select(s => s.Key), ct))   // one batch fetch
     .Backfill(KVTarget.Root.Seg("Rate"),
-        view => view.Context.PreparedAs<IReadOnlyDictionary<object, decimal>>()[view.Context.Key!]));
+        view => view.Context.PreparedAs<IReadOnlyDictionary<object, decimal>>()[view.Context.Key]));
 
 var subjects = aggregates.Select(a => new KVMigrationSubject { Key = a.Id, Snapshot = a.Snapshot }).ToList();
 var results = await KVMigrator.MigrateBatchAsync(subjects, definition, cancellationToken: ct);

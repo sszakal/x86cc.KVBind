@@ -19,7 +19,7 @@ public static partial class KVMigrator
     // One participant in a migration run: data that advances migration by migration under one context.
     private interface IMigrationRun
     {
-        object? Key { get; }
+        object Key { get; }
 
         // What the migration's prepare phase is shown for this run.
         KVMigrationSubject PrepareSubject { get; }
@@ -34,72 +34,31 @@ public static partial class KVMigrator
     }
 
     /// <summary>
-    /// Builds the ordered migration commits needed to bring <paramref name="snapshot"/> up to the newest
-    /// registered migration. The snapshot is not mutated — apply the returned commits to advance it. A
-    /// migration that produces no data change still yields a commit (empty <see cref="KVCommit.Changes"/>)
-    /// so that it counts as done.
+    /// Applies the pending migrations registered on a root definition to <paramref name="snapshot"/> in place and returns
+    /// their commits, to be saved with it; empty when it is current. <paramref name="key"/> is the aggregate's id, by
+    /// which a migration's prepare phase looks up its data. A migration that changes nothing still yields a commit, so
+    /// that it counts as done. To see what migrations would do, run them on a <see cref="KVSnapshot.Clone"/>.
     /// </summary>
-    public static IReadOnlyList<KVCommit> BuildCommits(
-        KVSnapshot snapshot,
-        IEnumerable<KVMigration> migrations,
-        string user = MigrationUser,
-        DateTimeOffset? timestamp = null)
-    {
-        ArgumentNullException.ThrowIfNull(snapshot);
-        ArgumentNullException.ThrowIfNull(migrations);
-
-        // No definition here → no knowledge of inherited members, so nothing is stripped.
-        return BuildCommitsCore(snapshot, new KVMigrationList(migrations), inheritedPrefixes: [], user, timestamp);
-    }
-
-    /// <summary>
-    /// Builds the pending migration commits using the migrations registered on a root definition. Takes
-    /// one lookup when nothing is pending, so migrations that already ran add no runtime cost as the list grows.
-    /// </summary>
-    public static IReadOnlyList<KVCommit> BuildCommits(
+    public static async Task<IReadOnlyList<KVCommit>> MigrateAsync(
+        object key,
         KVSnapshot snapshot,
         KVNodeDefinition definition,
         string user = MigrationUser,
-        DateTimeOffset? timestamp = null)
+        DateTimeOffset? timestamp = null,
+        CancellationToken cancellationToken = default)
     {
+        ArgumentNullException.ThrowIfNull(key);
         ArgumentNullException.ThrowIfNull(snapshot);
-        ArgumentNullException.ThrowIfNull(definition);
-
-        // A child snapshot must not migrate its inherited members (always read from the parent).
-        return BuildCommitsCore(snapshot, definition.MigrationList, definition.InheritedPrefixes, user, timestamp);
-    }
-
-    /// <summary>Builds the migration commits and applies them to <paramref name="snapshot"/> in place.</summary>
-    public static IReadOnlyList<KVCommit> Migrate(
-        KVSnapshot snapshot,
-        IEnumerable<KVMigration> migrations,
-        string user = MigrationUser,
-        DateTimeOffset? timestamp = null)
-    {
-        var commits = BuildCommits(snapshot, migrations, user, timestamp);
-        foreach (var commit in commits)
-            snapshot.Apply(commit);
-        return commits;
-    }
-
-    /// <summary>Applies the pending migrations registered on a root definition to <paramref name="snapshot"/>.</summary>
-    public static IReadOnlyList<KVCommit> Migrate(
-        KVSnapshot snapshot,
-        KVNodeDefinition definition,
-        string user = MigrationUser,
-        DateTimeOffset? timestamp = null)
-    {
-        var commits = BuildCommits(snapshot, definition, user, timestamp);
-        foreach (var commit in commits)
-            snapshot.Apply(commit);
-        return commits;
+        var results = await MigrateBatchAsync([new KVMigrationSubject { Key = key, Snapshot = snapshot }], definition, user, timestamp, cancellationToken).ConfigureAwait(false);
+        return results[0].Commits;
     }
 
     /// <summary>
     /// Migrates a batch of aggregates, each with its own pending migrations. For every migration, the async
     /// prepare phase (if any) runs once over just the subset that still needs it — so external data is fetched
     /// in one round-trip per migration, not per aggregate. Each subject's snapshot is advanced in place and its
-    /// commits returned for persistence; subjects already current contribute no commits and trigger no prepare.
+    /// commits returned for persistence; subjects already current contribute no commits and trigger no prepare. When a
+    /// migration fails, every snapshot is as it was.
     /// </summary>
     public static Task<IReadOnlyList<KVMigrationResult>> MigrateBatchAsync(
         IReadOnlyList<KVMigrationSubject> subjects,
@@ -155,23 +114,6 @@ public static partial class KVMigrator
         }
     }
 
-    // One snapshot's migration commits, built against a working copy so the snapshot itself is untouched.
-    // An already-current snapshot is not even copied.
-    private static IReadOnlyList<KVCommit> BuildCommitsCore(
-        KVSnapshot snapshot,
-        KVMigrationList migrations,
-        IReadOnlyList<string> inheritedPrefixes,
-        string user,
-        DateTimeOffset? timestamp)
-    {
-        if (migrations.CountApplied(snapshot.LastMigration) == migrations.Count)
-            return Array.Empty<KVCommit>();
-
-        var run = new SnapshotMigrationRun(snapshot.Clone(), subject: null, inheritedPrefixes, user, timestamp ?? DateTimeOffset.UtcNow);
-        RunMigrations([run], migrations);
-        return run.Commits;
-    }
-
     private static async Task<IReadOnlyList<KVMigrationResult>> MigrateBatchCoreAsync(
         IReadOnlyList<KVMigrationSubject> subjects,
         KVMigrationList migrations,
@@ -185,25 +127,26 @@ public static partial class KVMigrator
             .Select(subject => new SnapshotMigrationRun(subject.Snapshot, subject, inheritedPrefixes, user, stamp))
             .ToList();
 
-        await RunMigrationsAsync(runs, migrations, cancellationToken).ConfigureAwait(false);
+        // A later migration can fail, for example while it prepares. The commits of those that ran would be lost then, so
+        // the snapshots go back to where they were.
+        var before = subjects.Select(subject => subject.Snapshot.Clone()).ToList();
+        var isDone = false;
+        try
+        {
+            await RunMigrationsAsync(runs, migrations, cancellationToken).ConfigureAwait(false);
+            isDone = true;
+        }
+        finally
+        {
+            for (var i = 0; !isDone && i < before.Count; i++) subjects[i].Snapshot.RestoreFrom(before[i]);
+        }
 
         return runs
-            .Select(run => new KVMigrationResult { Key = run.Subject!.Key, Commits = run.Commits })
+            .Select(run => new KVMigrationResult { Key = run.PrepareSubject.Key, Commits = run.Commits })
             .ToList();
     }
 
     // ── The migration loop, shared by snapshots and drafts ────────────────────────────────────────────
-
-    // Runs every pending migration over the runs, in order, without prepare phases.
-    private static void RunMigrations<TRun>(IReadOnlyList<TRun> runs, KVMigrationList migrations)
-        where TRun : IMigrationRun
-    {
-        foreach (var (migration, subset) in PendingMigrations(runs, migrations))
-        {
-            foreach (var run in subset)
-                run.Apply(migration, KVMigrationContext.None);
-        }
-    }
 
     // Runs every pending migration over the runs, in order. A migration's prepare phase runs once
     // over just the runs that still need it, and they share what it returns.
@@ -273,19 +216,16 @@ public static partial class KVMigrator
     // the next migration builds against its output.
     private sealed class SnapshotMigrationRun(
         KVSnapshot working,
-        KVMigrationSubject? subject,
+        KVMigrationSubject subject,
         IReadOnlyList<string> inheritedPrefixes,
         string user,
         DateTimeOffset stamp) : IMigrationRun
     {
-        public KVMigrationSubject? Subject => subject;
-
         public List<KVCommit> Commits { get; } = [];
 
-        public object? Key => subject?.Key;
+        public object Key => subject.Key;
 
-        public KVMigrationSubject PrepareSubject
-            => subject ?? throw new InvalidOperationException("Prepare phases only run on the batch path.");
+        public KVMigrationSubject PrepareSubject => subject;
 
         public int CountApplied(KVMigrationList migrations) => migrations.CountApplied(working.LastMigration);
 

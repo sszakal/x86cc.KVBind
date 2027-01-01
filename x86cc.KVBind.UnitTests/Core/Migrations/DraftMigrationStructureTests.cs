@@ -30,7 +30,7 @@ public class DraftMigrationStructureTests
         CommitAs(committed, "alice", RemoveItem("k2", remaining: ["k1"]));
         var head = Migrated(committed, [RenameOccupant]);
 
-        var result = KVMigrator.RebaseDraft(draft, head, [RenameOccupant]);
+        var result = MigrateNow.Draft(draft, head, [RenameOccupant]);
 
         InlineSnapshot.Validate(MigrationText.Draft(result, draft), """
             Rebased: (none) → v2
@@ -59,7 +59,7 @@ public class DraftMigrationStructureTests
         CommitAs(committed, "alice", RemoveItem("k2", remaining: ["k1"]));
         var head = Migrated(committed, [RenameOccupant]);
 
-        var result = KVMigrator.RebaseDraft(draft, head, [RenameOccupant], KVConflictResolution.Ours);
+        var result = MigrateNow.Draft(draft, head, [RenameOccupant], KVConflictResolution.Ours);
 
         InlineSnapshot.Validate(MigrationText.Draft(result, draft), """
             Rebased: (none) → v2
@@ -95,7 +95,7 @@ public class DraftMigrationStructureTests
         CommitAs(committed, "alice", a => a.Set("Kennels/k2/Code", "Alice's code"));
         var head = Migrated(committed, [RenameOccupant]);
 
-        var result = KVMigrator.RebaseDraft(draft, head, [RenameOccupant]);
+        var result = MigrateNow.Draft(draft, head, [RenameOccupant]);
 
         // The restored item is in the new layout.
         InlineSnapshot.Validate(MigrationText.Draft(result, draft), """
@@ -129,7 +129,7 @@ public class DraftMigrationStructureTests
         CommitAs(committed, "alice", AddItem("k3", ["k1", "k2", "k3"]));
         var head = Migrated(committed, [backfillSize]);
 
-        var result = KVMigrator.RebaseDraft(draft, head, [backfillSize]);
+        var result = MigrateNow.Draft(draft, head, [backfillSize]);
 
         // Adding different items is no conflict.
         InlineSnapshot.Validate(MigrationText.Draft(result, draft), """
@@ -168,7 +168,7 @@ public class DraftMigrationStructureTests
         CommitAs(committed, "alice", a => a.Set("Kennels/k1/Code", "Alice's code"));
         var head = Migrated(committed, [renameKennels]);
 
-        var result = KVMigrator.RebaseDraft(draft, head, [renameKennels]);
+        var result = MigrateNow.Draft(draft, head, [renameKennels]);
 
         InlineSnapshot.Validate(MigrationText.Draft(result, draft), """
             Rebased: (none) → v2
@@ -201,7 +201,7 @@ public class DraftMigrationStructureTests
         CommitAs(committed, "alice", AddItem("k3", ["k1", "k2", "k3"]));
         var head = Migrated(committed, [renameKennels]);
 
-        var result = KVMigrator.RebaseDraft(draft, head, [renameKennels]);
+        var result = MigrateNow.Draft(draft, head, [renameKennels]);
 
         // The lost order is reported at the path of the new layout.
         InlineSnapshot.Validate(MigrationText.Draft(result, draft), """
@@ -235,7 +235,7 @@ public class DraftMigrationStructureTests
         CommitAs(committed, "alice", AddItem("k3", ["k1", "k2", "k3"]));
         var head = Migrated(committed, [RenameOccupant]);
 
-        var result = KVMigrator.RebaseDraft(draft, head, [RenameOccupant], KVConflictResolution.Ours);
+        var result = MigrateNow.Draft(draft, head, [RenameOccupant], KVConflictResolution.Ours);
 
         // The order is never the draft's to choose here.
         InlineSnapshot.Validate(MigrationText.Draft(result, draft), """
@@ -269,7 +269,7 @@ public class DraftMigrationStructureTests
         AddItem("k4", ["k1", "k2", "k4"])(draft);
         var head = Migrated(committed, [renameKennels]);
 
-        var result = KVMigrator.RebaseDraft(draft, head, [renameKennels]);
+        var result = MigrateNow.Draft(draft, head, [renameKennels]);
 
         InlineSnapshot.Validate(MigrationText.Draft(result, draft), """
             Rebased: (none) → v2
@@ -301,7 +301,7 @@ public class DraftMigrationStructureTests
         draft.Remove("Kennels/k2/Occupant"); // DROP
         var head = Migrated(committed, [RenameOccupant]);
 
-        var result = KVMigrator.RebaseDraft(draft, head, [RenameOccupant]);
+        var result = MigrateNow.Draft(draft, head, [RenameOccupant]);
 
         InlineSnapshot.Validate(MigrationText.Draft(result, draft), """
             Rebased: (none) → v2
@@ -330,7 +330,7 @@ public class DraftMigrationStructureTests
         draft.Set("Kennels/k2/Occupant/Whiskers", KVValue.FromObject(9));
         var head = Migrated(committed, [CatsBecomeDogs]);
 
-        var result = KVMigrator.RebaseDraft(draft, head, [CatsBecomeDogs]);
+        var result = MigrateNow.Draft(draft, head, [CatsBecomeDogs]);
 
         // The committed cat, k1, was converted by the head's migration.
         InlineSnapshot.Validate(MigrationText.Draft(result, draft), """
@@ -364,7 +364,7 @@ public class DraftMigrationStructureTests
         Retype(draft, "Kennels/k2/Occupant", Cat, ("Name", "Kit"), ("Whiskers", 3)); // the dog becomes a cat
         var head = Migrated(committed, [CatsBecomeDogs]);
 
-        var result = KVMigrator.RebaseDraft(draft, head, [CatsBecomeDogs]);
+        var result = MigrateNow.Draft(draft, head, [CatsBecomeDogs]);
 
         // The breed is not the dog's former one.
         InlineSnapshot.Validate(MigrationText.Draft(result, draft), """
@@ -400,7 +400,7 @@ public class DraftMigrationStructureTests
         CommitAs(committed, "alice", a => Retype(a, "Kennels/k1/Occupant", Dog, ("Name", "Max"), ("Breed", "pug")));
         var head = Migrated(committed, [renameContact]);
 
-        var result = KVMigrator.RebaseDraft(draft, head, [renameContact]);
+        var result = MigrateNow.Draft(draft, head, [renameContact]);
 
         // None of the draft's bird is left.
         InlineSnapshot.Validate(MigrationText.Draft(result, draft), """
@@ -435,7 +435,7 @@ public class DraftMigrationStructureTests
         CommitAs(committed, "alice", a => Retype(a, "Kennels/k1/Occupant", Dog, ("Name", "Max"), ("Breed", "pug")));
         var head = Migrated(committed, [renameContact]);
 
-        var result = KVMigrator.RebaseDraft(draft, head, [renameContact], KVConflictResolution.Ours);
+        var result = MigrateNow.Draft(draft, head, [renameContact], KVConflictResolution.Ours);
 
         // None of the committed dog is left.
         InlineSnapshot.Validate(MigrationText.Draft(result, draft), """
@@ -472,7 +472,7 @@ public class DraftMigrationStructureTests
         draft.ResetSubtree("Kennels/k1/Occupant", keepKey: "Kennels/k1/Occupant/$type"); // RESET
         var head = Migrated(committed, [RenameOccupant]);
 
-        var result = KVMigrator.RebaseDraft(draft, head, [RenameOccupant]);
+        var result = MigrateNow.Draft(draft, head, [RenameOccupant]);
 
         // A reset keeps the type.
         InlineSnapshot.Validate(MigrationText.Draft(result, draft), """
@@ -507,7 +507,7 @@ public class DraftMigrationStructureTests
         draft.Set("LegacyFlag", "mine");
         var head = Migrated(committed, migrations);
 
-        var result = KVMigrator.RebaseDraft(draft, head, migrations);
+        var result = MigrateNow.Draft(draft, head, migrations);
 
         InlineSnapshot.Validate(MigrationText.Draft(result, draft), """
             Rebased: (none) → v3
@@ -538,7 +538,7 @@ public class DraftMigrationStructureTests
         draft.Set("Kennels/k1/Occupant/Name", "Tom");
         var head = Migrated(committed, [prefixNames]);
 
-        var result = KVMigrator.RebaseDraft(draft, head, [prefixNames]);
+        var result = MigrateNow.Draft(draft, head, [prefixNames]);
 
         InlineSnapshot.Validate(MigrationText.Draft(result, draft), """
             Rebased: (none) → v2
@@ -567,7 +567,7 @@ public class DraftMigrationStructureTests
         draft.Set("Owner", "Bob's");
         var head = Migrated(committed, [resetOwner]);
 
-        var result = KVMigrator.RebaseDraft(draft, head, [resetOwner]);
+        var result = MigrateNow.Draft(draft, head, [resetOwner]);
 
         InlineSnapshot.Validate(MigrationText.Draft(result, draft), """
             Rebased: (none) → v2
@@ -597,7 +597,7 @@ public class DraftMigrationStructureTests
         CommitAs(committed, "alice", a => a.Set("LegacyFlag", "Alice's"));
         var head = Migrated(committed, [removeFlag]);
 
-        var result = KVMigrator.RebaseDraft(draft, head, [removeFlag]);
+        var result = MigrateNow.Draft(draft, head, [removeFlag]);
 
         // No conflict is reported: the field is gone on both sides.
         InlineSnapshot.Validate(MigrationText.Draft(result, draft), """
@@ -628,7 +628,7 @@ public class DraftMigrationStructureTests
         var draft = KVOverlay.Create(committed.Clone(), "bob");
         var head = Migrated(committed, [stampToken]);
 
-        var result = KVMigrator.RebaseDraft(draft, head, [stampToken]);
+        var result = MigrateNow.Draft(draft, head, [stampToken]);
 
         result.ResolvedConflicts.Should().ContainSingle(c => c.Path == "Token");
         Read(draft, "Token").Should().Be(head.Data["Token"].Value);
@@ -646,7 +646,7 @@ public class DraftMigrationStructureTests
                     tokens.TryAdd(subject.Key, Guid.NewGuid().ToString());
                 return Task.FromResult<object?>(tokens);
             })
-            .Backfill(KVTarget.Root.Seg("Token"), view => view.Context.PreparedAs<Dictionary<object, string>>()[view.Context.Key!]));
+            .Backfill(KVTarget.Root.Seg("Token"), view => view.Context.PreparedAs<Dictionary<object, string>>()[view.Context.Key]));
         var committed = ShelterV1();
         var draft = KVOverlay.Create(committed.Clone(), "bob");
         var head = committed.Clone();

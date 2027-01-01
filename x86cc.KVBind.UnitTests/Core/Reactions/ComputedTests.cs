@@ -464,10 +464,10 @@ public class ComputedTests : KVModelTestBase
         bob.Lines.GetById("a")!.Price = 20m;
         committed.Apply(bob.RootModel().Overlay.ToCommit(DateTimeOffset.UtcNow));
         var head = committed.Clone();
-        KVMigrator.Migrate(head, definition);
+        MigrateNow.Snapshot(head, definition);
         var draft = alice.RootModel().Overlay;
 
-        var result = KVMigrator.RebaseDraft(draft, head, definition);
+        var result = MigrateNow.Draft(draft, head, definition);
         var migrated = this.CreateRoot<CmpLedger>(new KVModelRoot(draft));
         migrated.Recompute();
 

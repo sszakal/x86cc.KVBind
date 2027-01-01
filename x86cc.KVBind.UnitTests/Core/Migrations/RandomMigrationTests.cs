@@ -21,11 +21,11 @@ public class RandomMigrationTests
         var migrations = RandomMigrations(random);
         var untouched = DraftScenarios.View(snapshot);
 
-        var commits = KVMigrator.BuildCommits(snapshot, migrations);
+        var commits = MigrateNow.Snapshot(snapshot.Clone(), migrations);
         DraftScenarios.ShouldShow(DraftScenarios.View(snapshot), untouched, $"seed {seed}: building commits changes nothing");
 
         var migrated = snapshot.Clone();
-        KVMigrator.Migrate(migrated, migrations);
+        MigrateNow.Snapshot(migrated, migrations);
 
         var replayed = snapshot.Clone();
         foreach (var commit in commits.Select(DraftScenarios.Stored))
@@ -37,7 +37,7 @@ public class RandomMigrationTests
         DraftScenarios.ShouldShow(DraftScenarios.View(replayed), DraftScenarios.View(migrated), $"seed {seed}: replayed history");
 
         var stepwise = snapshot.Clone();
-        for (var version = 1; version <= migrations.Count; version++) KVMigrator.Migrate(stepwise, migrations.Take(version));
+        for (var version = 1; version <= migrations.Count; version++) MigrateNow.Snapshot(stepwise, migrations.Take(version));
         DraftScenarios.ShouldShow(DraftScenarios.View(stepwise), DraftScenarios.View(migrated), $"seed {seed}: one release at a time");
         migrated.LastMigration.Should().Be(migrations[^1].Id);
     }
@@ -54,11 +54,11 @@ public class RandomMigrationTests
         var draft = DraftScenarios.Reload(root.Model.Overlay);
         var expected = committed.Clone();
         expected.Apply(draft.ToCommit(DateTimeOffset.UtcNow));
-        KVMigrator.Migrate(expected, migrations);
+        MigrateNow.Snapshot(expected, migrations);
         var head = committed.Clone();
-        KVMigrator.Migrate(head, migrations);
+        MigrateNow.Snapshot(head, migrations);
 
-        var result = KVMigrator.RebaseDraft(draft, head, migrations);
+        var result = MigrateNow.Draft(draft, head, migrations);
 
         result.ResolvedConflicts.Should().BeEmpty("nobody else changed anything");
         draft.BaseCommitId.Should().Be(head.LastCommitId);
@@ -78,10 +78,10 @@ public class RandomMigrationTests
         for (var edits = 0; edits < 5; edits++) ChangedPathsTests.Edit(other, random);
         head.Apply(other.Model.Overlay.ToCommit(DateTimeOffset.UtcNow));
         KVMigration[] migrations = [KVMigration.Define("v1", steps => steps.RenameField(Part().Seg("Name"), "Label").RenameNode(Part().Seg("Info"), "Header"))];
-        KVMigrator.Migrate(head, migrations);
+        MigrateNow.Snapshot(head, migrations);
         var draft = root.Model.Overlay;
 
-        KVMigrator.RebaseDraft(draft, head, migrations, random.Next(2) == 0 ? KVConflictResolution.Ours : KVConflictResolution.Theirs);
+        MigrateNow.Draft(draft, head, migrations, random.Next(2) == 0 ? KVConflictResolution.Ours : KVConflictResolution.Theirs);
 
         var view = DraftScenarios.View(draft);
         DraftScenarios.ShouldListWhatItHolds(view, $"seed {seed}");
@@ -101,7 +101,7 @@ public class RandomMigrationTests
         var committed = new KVSnapshot { LastCommitId = Guid.NewGuid() };
         committed.Data["Heading"] = "old";
         var head = committed.Clone();
-        KVMigrator.Migrate(head, definition);
+        MigrateNow.Snapshot(head, definition);
         var drafts = new[] { "first", "second" }.Select(text =>
         {
             var draft = KVOverlay.Create(committed.Clone(), text);

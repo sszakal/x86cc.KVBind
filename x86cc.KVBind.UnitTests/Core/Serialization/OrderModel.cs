@@ -7,13 +7,23 @@ using x86cc.KVBind.Core.Serialization;
 namespace x86cc.KVBind.UnitTests.Core.Serialization;
 
 // The document: what describes how the application handles the order is plain, what describes the order is in State.
-public sealed class Order
+public sealed class Order : IKVDocument<string, OrderState>
 {
     public string Id { get; set; } = string.Empty;
 
     public bool IsLocked { get; set; }
 
     public OrderState State { get; set; } = null!;
+}
+
+// Its key has a type and a name of its own.
+public sealed class NumberedOrder : IKVDocument<int, OrderState>
+{
+    public int Number { get; set; }
+
+    public OrderState State { get; set; } = null!;
+
+    int IKVDocument<int, OrderState>.Id => this.Number;
 }
 
 // Keys of any type: KVBind knows nothing about them.

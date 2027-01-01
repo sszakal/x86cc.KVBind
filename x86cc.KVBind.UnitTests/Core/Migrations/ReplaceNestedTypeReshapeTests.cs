@@ -273,7 +273,7 @@ public class ReplaceNestedTypeReshapeTests
     }
 
     private static void Reshape(KVSnapshot snapshot, Action<KVNodeReshapeBuilder> reshape)
-        => KVMigrator.Migrate(snapshot, new[] { KVMigration.Define("v2", m => m.ReplaceNestedType(CatOccupant, Dog, reshape)) });
+        => MigrateNow.Snapshot(snapshot, new[] { KVMigration.Define("v2", m => m.ReplaceNestedType(CatOccupant, Dog, reshape)) });
 
     private static KVSnapshot Shelter()
     {

@@ -15,7 +15,7 @@ public class InheritanceMigrationTests
         var definition = DefinitionWithBackfills();
         var master = new KVSnapshot();
 
-        KVMigrator.Migrate(master, definition);
+        MigrateNow.Snapshot(master, definition);
 
         master.Data["MasterTerms"].Value.Should().Be("MIGRATED-TERMS");
         master.Data["Reference"].Value.Should().Be("MIGRATED-REF");
@@ -29,7 +29,7 @@ public class InheritanceMigrationTests
         var child = new KVSnapshot();
         child.Data["$parent"] = KVValue.FromObject(true); // child mark
 
-        KVMigrator.Migrate(child, definition);
+        MigrateNow.Snapshot(child, definition);
 
         child.Data.Should().NotContainKey("MasterTerms");          // inherited — never backfilled into a child
         child.Data["Reference"].Value.Should().Be("MIGRATED-REF"); // non-inherited — applied

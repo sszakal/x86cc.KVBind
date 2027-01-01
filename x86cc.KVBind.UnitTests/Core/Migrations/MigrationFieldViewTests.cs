@@ -14,7 +14,7 @@ public class MigrationFieldViewTests
         snapshot.Data["Kennels/k1/First"] = "Ada";
         snapshot.Data["Kennels/k1/Last"] = "Lovelace";
 
-        KVMigrator.Migrate(snapshot, new[]
+        MigrateNow.Snapshot(snapshot, new[]
         {
             KVMigration.Define("v2", m => m.Backfill(
                 KVTarget.Root.Seg("Kennels").AnyItem().Seg("Full"),
@@ -30,7 +30,7 @@ public class MigrationFieldViewTests
         var snapshot = new KVSnapshot();
         snapshot.Data["Owner"] = "Acme";
 
-        KVMigrator.Migrate(snapshot, new[]
+        MigrateNow.Snapshot(snapshot, new[]
         {
             KVMigration.Define("v2", m => m.Backfill(KVTarget.Root.Seg("OwnerCopy"), view => view.Sibling("Owner"))),
         });
@@ -44,7 +44,7 @@ public class MigrationFieldViewTests
         var snapshot = new KVSnapshot();
         object? observed = "sentinel";
 
-        KVMigrator.Migrate(snapshot, new[]
+        MigrateNow.Snapshot(snapshot, new[]
         {
             KVMigration.Define("v2", m => m.Backfill(KVTarget.Root.Seg("Flag"), view =>
             {

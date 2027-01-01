@@ -845,7 +845,7 @@ public sealed class AggregateService(IDocumentSession session, RequestTimings ti
         if (document.Snapshot.HasPendingMigrations(model.Definition))
         {
             await this.KeepBaseForOtherDraftsAsync(model, id, committingDraftId: null, document.Snapshot.Clone(), cancellationToken);
-            var commits = timings.Measure("migrate", () => KVMigrator.Migrate(document.Snapshot, model.Definition));
+            var commits = await timings.MeasureAsync("migrate", () => KVMigrator.MigrateAsync(id, document.Snapshot, model.Definition, cancellationToken: cancellationToken));
             foreach (var commit in commits)
             {
                 this.StoreMigrationCommit(model, document, commit);
@@ -904,7 +904,8 @@ public sealed class AggregateService(IDocumentSession session, RequestTimings ti
         }
 
         var overlay = draft.ToOverlay();
-        var result = timings.Measure("migrate", () => KVMigrator.RebaseDraft(overlay, latest.Snapshot, model.Definition));
+        var subject = new KVDraftMigrationSubject { Key = latest.Id, Draft = overlay, Head = latest.Snapshot };
+        var result = (await timings.MeasureAsync("migrate", () => KVMigrator.RebaseDraftsAsync([subject], model.Definition, cancellationToken: cancellationToken)))[0];
 
         // Migration runs no change reactions: recalculate the computed fields against the migrated data
         // (the migrator does not report conflicts on them). No other reaction runs.

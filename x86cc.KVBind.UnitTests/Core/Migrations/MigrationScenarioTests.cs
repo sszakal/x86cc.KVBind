@@ -32,7 +32,7 @@ public class MigrationScenarioTests
         var s = ShelterV1();
 
         var before = s.Clone();
-        KVMigrator.Migrate(s, new[] { KVMigration.Define("v2", m => m.Remove(KVTarget.Root.Seg("LegacyFlag"))) });
+        MigrateNow.Snapshot(s, new[] { KVMigration.Define("v2", m => m.Remove(KVTarget.Root.Seg("LegacyFlag"))) });
 
         InlineSnapshot.Validate(MigrationText.Changes(before, s), """
             (none) → v2
@@ -47,7 +47,7 @@ public class MigrationScenarioTests
         var s = ShelterV1();
 
         var before = s.Clone();
-        KVMigrator.Migrate(s, new[] { KVMigration.Define("v2", m => m.Backfill(KVTarget.Root.Seg("Region"), _ => "EU")) });
+        MigrateNow.Snapshot(s, new[] { KVMigration.Define("v2", m => m.Backfill(KVTarget.Root.Seg("Region"), _ => "EU")) });
 
         InlineSnapshot.Validate(MigrationText.Changes(before, s), """
             (none) → v2
@@ -62,7 +62,7 @@ public class MigrationScenarioTests
         var s = ShelterV1();
 
         var before = s.Clone();
-        KVMigrator.Migrate(s, new[] { KVMigration.Define("v2", m => m.RenameSegment("Owner", "Org/Name")) });
+        MigrateNow.Snapshot(s, new[] { KVMigration.Define("v2", m => m.RenameSegment("Owner", "Org/Name")) });
 
         InlineSnapshot.Validate(MigrationText.Changes(before, s), """
             (none) → v2
@@ -78,7 +78,7 @@ public class MigrationScenarioTests
         var s = ShelterV1();
 
         var before = s.Clone();
-        KVMigrator.Migrate(s, new[] { KVMigration.Define("v2", m => m.RenameSegment("Contact", "ContactInfo")) });
+        MigrateNow.Snapshot(s, new[] { KVMigration.Define("v2", m => m.RenameSegment("Contact", "ContactInfo")) });
 
         InlineSnapshot.Validate(MigrationText.Changes(before, s), """
             (none) → v2
@@ -94,7 +94,7 @@ public class MigrationScenarioTests
         var s = ShelterV1();
 
         var before = s.Clone();
-        KVMigrator.Migrate(s, new[] { KVMigration.Define("v2", m => m.RenameSegment("Kennels", "Cages")) });
+        MigrateNow.Snapshot(s, new[] { KVMigration.Define("v2", m => m.RenameSegment("Kennels", "Cages")) });
 
         InlineSnapshot.Validate(MigrationText.Changes(before, s), """
             (none) → v2
@@ -126,7 +126,7 @@ public class MigrationScenarioTests
         var s = ShelterV1();
 
         var before = s.Clone();
-        KVMigrator.Migrate(s, new[]
+        MigrateNow.Snapshot(s, new[]
         {
             KVMigration.Define("v2", m => m.RenameNode(KVTarget.Root.Seg("Kennels").AnyItem().Seg("Occupant"), "Pet")),
         });
@@ -155,7 +155,7 @@ public class MigrationScenarioTests
         var s = ShelterV1();
 
         var before = s.Clone();
-        KVMigrator.Migrate(s, new[]
+        MigrateNow.Snapshot(s, new[]
         {
             KVMigration.Define("v2", m => m.Backfill(
                 KVTarget.Root.Seg("Kennels").AnyItem().Seg("Occupant").Seg("Name"),
@@ -177,7 +177,7 @@ public class MigrationScenarioTests
         var s = ShelterV1();
 
         var before = s.Clone();
-        KVMigrator.Migrate(s, new[]
+        MigrateNow.Snapshot(s, new[]
         {
             KVMigration.Define("v2", m => m.RenameField(
                 KVTarget.Root.Seg("Kennels").AnyItem().Seg("Occupant").OfType(Cat).Seg("Whiskers"),
@@ -228,7 +228,7 @@ public class MigrationScenarioTests
         var s = ShelterV1();
 
         var before = s.Clone();
-        KVMigrator.Migrate(s, definition);
+        MigrateNow.Snapshot(s, definition);
 
         // k1 keeps its Name, which both types have; k2 was already a Dog and is untouched.
         InlineSnapshot.Validate(MigrationText.Changes(before, s), """
@@ -253,7 +253,7 @@ public class MigrationScenarioTests
 
         var s = ShelterV1();
         var before = s.Clone();
-        var commits = KVMigrator.Migrate(s, definition);
+        var commits = MigrateNow.Snapshot(s, definition);
 
         commits.Select(c => c.MigrationId).Should().Equal("v2", "v3", "v4");
 

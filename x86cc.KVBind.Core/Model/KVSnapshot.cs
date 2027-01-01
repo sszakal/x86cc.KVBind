@@ -101,4 +101,17 @@ public sealed class KVSnapshot
             this.Apply(commit);
         }
     }
+
+    internal void RestoreFrom(KVSnapshot copy)
+    {
+        this.Timestamp = copy.Timestamp;
+        this.LastCommitId = copy.LastCommitId;
+        this.LastCommitTimestamp = copy.LastCommitTimestamp;
+        this.Created = copy.Created;
+        this.CreatedBy = copy.CreatedBy;
+        this.Modified = copy.Modified;
+        this.ModifiedBy = copy.ModifiedBy;
+        this.LastMigration = copy.LastMigration;
+        this.Data = copy.Data;
+    }
 }

@@ -125,7 +125,7 @@ Two users can pass the stale check at the same moment, so protect the snapshot w
 The aggregate root can be part of an ordinary class that you serialize as a whole. That class holds what KVBind should not track:
 
 ```csharp
-public class Order
+public class Order : IKVDocument<Guid, OrderState>      // your key type
 {
     public Guid Id { get; set; }
     public bool IsLocked { get; set; }          // no history, not in drafts
@@ -187,8 +187,9 @@ Reading a document also binds its state, unless the state has to wait for someth
 | `state.GetStatus()` | Why | What to do |
 | --- | --- | --- |
 | `Bound` | | nothing |
-| `NeedsMigration`, committed state | it was stored before the newest [migration](/workflows/migrations) | `state.Migrate()`, and save the commits it returns |
-| `NeedsMigration`, draft | it is based on the old layout | `draft.State.MigrateDraft(order.State)` |
+| `NeedsMigration`, committed state | it was stored before the newest [migration](/workflows/migrations) | `KVDocuments.MigrateAsync`, and save the commits it returns |
+| `NeedsMigration`, draft | it is based on the old layout | migrate the order, then `KVDocuments.MigrateDraftsAsync` |
+| `ReadyToBind` | you migrated its snapshot yourself | `state.Bind()` |
 | `NeedsParent` | a [child](/workflows/inheritance) reads from its parent | load the parent yourself, then [`state.Bind(parent.State)`](#children) |
 | `Rebasing` | the draft was saved in the middle of a rebase | finish it on `state.GetOverlay()`, then `state.Bind().Recompute(rebase)` |
 
@@ -197,12 +198,26 @@ Migrating is never done while reading: it creates commits, and those belong in t
 ```csharp
 if (order.State.GetStatus() == KVStateStatus.NeedsMigration)
 {
-    var commits = order.State.Migrate();
-    // In one transaction: save the order, append the commits.
+    foreach (var (document, commits) in await KVDocuments.MigrateAsync([order]))
+    {
+        // In one transaction: save the document, append the commits.
+    }
 }
 ```
 
-When a migration has a `Prepare` phase, run `KVMigrator.MigrateBatchAsync` on `state.GetOverlay().Snapshot` instead, then call `state.Bind()`.
+Pass as many as you like: each migration prepares once for all of them, and looks data up by the documents' ids (`IKVDocument`; implement its `Id` explicitly when your key has another name). A child is migrated together with its parent, and a draft after its aggregate:
+
+```csharp
+var migrated = await KVDocuments.MigrateAsync([parent, child]);
+child.State.Bind(parent.State);
+
+await KVDocuments.MigrateDraftsAsync(order, [draft.State]);
+```
+
+- When it fails, for example because a service that `Prepare` calls is down, no state has changed and you can try again.
+- A `Prepare` phase sees only a child's own data. What the child inherits is in the parent.
+- When two requests migrate the same aggregate at the same moment, optimistic concurrency lets only the first one save. Load it again in the other.
+- Whoever opens the aggregate first waits for the migration. After a release, migrate all aggregates in the background and leave only the ones not reached yet to be migrated when they are loaded.
 
 ### Children
 
@@ -227,7 +242,7 @@ The copies in the child's document are as old as the document. When an inherited
 Bring old aggregates up to the current schema when they are loaded, and persist the migration commits like any other commit:
 
 ```csharp
-var migrationCommits = KVMigrator.Migrate(snapshot, definition);   // no-op when current
+var migrationCommits = await KVMigrator.MigrateAsync(id, snapshot, definition);   // no-op when current
 if (migrationCommits.Count > 0)
 {
     // save the snapshot and append migrationCommits

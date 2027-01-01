@@ -32,7 +32,7 @@ internal static class DraftMigrationFixture
     public static KVSnapshot Migrated(KVSnapshot committed, IEnumerable<KVMigration> migrations)
     {
         var head = committed.Clone();
-        KVMigrator.Migrate(head, migrations);
+        MigrateNow.Snapshot(head, migrations);
         return head;
     }
 

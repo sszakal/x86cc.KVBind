@@ -32,7 +32,7 @@ public sealed class KVMigrationFieldView
     /// <summary>The absolute path of the field being backfilled.</summary>
     public string Path { get; }
 
-    /// <summary>The batch prepare context (identity + prepared data); empty on the synchronous path.</summary>
+    /// <summary>The batch prepare context (identity + prepared data).</summary>
     public KVMigrationContext Context { get; }
 
     /// <summary>True when the field already holds a (non-deleted) value.</summary>

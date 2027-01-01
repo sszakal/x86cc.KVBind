@@ -16,25 +16,23 @@ public sealed class KVMigrationSubject
 
 /// <summary>
 /// Per-aggregate context handed to backfill factories during a build: the current subject's identity and
-/// whatever its migration's prepare phase produced for the batch. Empty (both null) on the synchronous path.
+/// whatever its migration's prepare phase produced for the batch.
 /// </summary>
 public sealed class KVMigrationContext
 {
-    internal static readonly KVMigrationContext None = new(key: null, prepared: null);
-
-    internal KVMigrationContext(object? key, object? prepared)
+    internal KVMigrationContext(object key, object? prepared)
     {
         this.Key = key;
         this.Prepared = prepared;
     }
 
-    /// <summary>The current aggregate's identity, or null on the synchronous path.</summary>
-    public object? Key { get; }
+    /// <summary>The current aggregate's identity.</summary>
+    public object Key { get; }
 
     /// <summary>Whatever this migration's prepare phase returned for the batch (e.g. a lookup keyed by id).</summary>
     public object? Prepared { get; }
 
-    public TKey KeyAs<TKey>() => (TKey)this.Key!;
+    public TKey KeyAs<TKey>() => (TKey)this.Key;
 
     public TPrepared PreparedAs<TPrepared>() => (TPrepared)this.Prepared!;
 }

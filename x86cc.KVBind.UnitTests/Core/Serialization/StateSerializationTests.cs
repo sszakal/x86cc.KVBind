@@ -180,7 +180,7 @@ public sealed class StateSerializationTests
     // ── Migrations ───────────────────────────────────────────────────────────
 
     [Fact]
-    public void PendingMigrations_RunWhenTheApplicationSaysSo()
+    public async Task PendingMigrations_RunWhenTheApplicationSaysSo()
     {
         var json = JsonSerializer.Serialize(Committed(), Json);
         var migrated = Options(OrderState.Build([Retitle("m1")]));
@@ -189,45 +189,137 @@ public sealed class StateSerializationTests
 
         order.IsLocked.Should().BeTrue("the rest of the document can be used");
         order.State.GetStatus().Should().Be(KVStateStatus.NeedsMigration);
-        ((Action)(() => _ = order.State.Title)).Should().Throw<InvalidOperationException>().WithMessage("*Call Migrate()*");
+        ((Action)(() => _ = order.State.Title)).Should().Throw<InvalidOperationException>().WithMessage("*KVDocuments.MigrateAsync*");
         ((Action)(() => _ = order.State.Lines.Count())).Should().Throw<InvalidOperationException>("an empty list would be a lie");
         ((Action)(() => order.State.Bind())).Should().Throw<InvalidOperationException>();
         ((Action)(() => JsonSerializer.Serialize(order, migrated))).Should().Throw<InvalidOperationException>().WithMessage("*before it is bound*");
 
-        var commits = order.State.Migrate();
+        var commits = (await KVDocuments.MigrateAsync([order]))[0].Commits;
 
         commits.Select(commit => commit.MigrationId).Should().Equal("m1");
         order.State.Title.Should().Be("Migrated");
         var again = JsonSerializer.Deserialize<Order>(JsonSerializer.Serialize(order, migrated), migrated)!;
         again.State.GetOverlay().BaseCommitId.Should().Be(commits[0].CommitId);
-        again.State.Migrate().Should().BeEmpty();
+        (await KVDocuments.MigrateAsync([again]))[0].Commits.Should().BeEmpty();
     }
 
     [Fact]
-    public async Task AMigrationThatPreparesData_RunsAsABatch()
+    public async Task AMigrationThatPreparesData_RunsOnceForAllStates()
     {
-        var json = JsonSerializer.Serialize(Committed(), Json);
+        var calls = new List<string>();
+        var definition = OrderState.Build([Retitle("m1"), Fetch("m2", calls)]);
+        var json = Options(definition);
+        var one = JsonSerializer.Deserialize<Order>(JsonSerializer.Serialize(Committed(), Json), json)!;
+        var two = JsonSerializer.Deserialize<Order>(JsonSerializer.Serialize(Committed(), Json), json)!;
+        var current = Committed(definition);
+        (one.Id, current.Id, two.Id) = ("one", "current", "two");
+
+        var results = await KVDocuments.MigrateAsync([one, current, two]);
+
+        calls.Should().Equal("m2: one two");
+        results.Select(result => $"{result.Document.Id}: {string.Join(' ', result.Commits.Select(commit => commit.MigrationId))}").Should().Equal("one: m1 m2", "current: ", "two: m1 m2");
+        one.State.Title.Should().Be("m2 one");
+        two.State.Title.Should().Be("m2 two");
+        current.State.Title.Should().Be("Pumps");
+        one.State.GetOverlay().BaseCommitId.Should().Be(results[0].Commits[^1].CommitId);
+    }
+
+    [Fact]
+    public async Task AChildAndItsParent_AreMigratedTogether()
+    {
+        var calls = new List<string>();
+        var old = OrderState.Build([], inheritCustomer: true);
+        var name = KVMigration.Define("m2", steps => steps.Backfill(KVTarget.Root.Seg("Customer").Seg("Name"), _ => "Carl", overwrite: true));
+        var json = Options(OrderState.Build([Fetch("m1", calls), name], inheritCustomer: true));
+        var parent = Committed(old);
+        var child = new Order { Id = "child", State = parent.State.CreateChild<OrderState>() };
+        child.State.Commit(Now);
+        parent = JsonSerializer.Deserialize<Order>(JsonSerializer.Serialize(parent, Options(old)), json)!;
+        child = JsonSerializer.Deserialize<Order>(JsonSerializer.Serialize(child, Options(old)), json)!;
+
+        var results = await KVDocuments.MigrateAsync([child, parent]);
+
+        calls.Should().Equal("m1: child o1");
+        child.State.GetStatus().Should().Be(KVStateStatus.NeedsParent);
+        child.State.Bind(parent.State).CustomerName.Should().Be("Carl");
+        child.State.Title.Should().Be("m1 child");
+        results[0].Commits.SelectMany(commit => commit.Changes.Keys).Should().Equal("Title");
+        results[1].Commits.SelectMany(commit => commit.Changes.Keys).Should().Equal("Title", "Customer/Name");
+    }
+
+    [Fact]
+    public async Task AKeyOfAnotherTypeAndName_ReachesThePreparePhase()
+    {
+        var calls = new List<string>();
+        var json = Options(OrderState.Build([Fetch("m1", calls)]));
+        var order = new NumberedOrder { Number = 42, State = JsonSerializer.Deserialize<Order>(JsonSerializer.Serialize(Committed(), Json), json)!.State };
+
+        var (document, commits) = (await KVDocuments.MigrateAsync([order]))[0];
+
+        document.Should().BeSameAs(order);
+        commits.Should().HaveCount(1);
+        order.State.Title.Should().Be("m1 42");
+        JsonSerializer.Serialize(order, json).Should().StartWith("""{"Number":42,"State":{""", "the interface adds nothing to the document");
+    }
+
+    // Two drafts of one aggregate have the same key.
+    [Fact]
+    public async Task Drafts_ArePreparedToo_OnceForAll()
+    {
+        var calls = new List<string>();
+        var json = Options(OrderState.Build([Fetch("m1", calls)]));
+        var order = JsonSerializer.Deserialize<Order>(JsonSerializer.Serialize(Committed(), Json), json)!;
+        var drafts = new[] { "Ann", "Ben" }.Select(name =>
+        {
+            var draft = Draft(Committed());
+            draft.State.Customer.Name = name;
+            return JsonSerializer.Deserialize<OrderDraft>(JsonSerializer.Serialize(draft, Json), json)!.State;
+        }).ToList();
+        await ((Func<Task>)(() => KVDocuments.MigrateDraftsAsync(order, [drafts[0]]))).Should().ThrowAsync<InvalidOperationException>("the order comes first");
+        await KVDocuments.MigrateAsync([order]);
+
+        await KVDocuments.MigrateDraftsAsync(order, drafts);
+
+        calls.Should().Equal("m1: o1", "m1: o1 o1");
+        drafts.Select(draft => $"{draft.Title} {draft.CustomerName}").Should().Equal("m1 o1 Ann", "m1 o1 Ben");
+        await ((Func<Task>)(() => KVDocuments.MigrateDraftsAsync(order, [order.State]))).Should().ThrowAsync<InvalidOperationException>().WithMessage("*is no draft*");
+    }
+
+    [Fact]
+    public async Task WhenPreparingFails_NothingHasChanged_AndItCanBeTriedAgain()
+    {
+        var isDown = true;
         var definition = OrderState.Build(
         [
             Retitle("m1"),
-            KVMigration.Define("m2", steps => steps
-                .Prepare((_, _) => Task.FromResult<object?>("Fetched"))
-                .Backfill(KVTarget.Root.Seg("Title"), view => view.Context.PreparedAs<string>(), overwrite: true)),
+            KVMigration.Define("m2", steps => steps.Prepare((_, _) => isDown ? throw new TimeoutException() : Task.FromResult<object?>(null)).Backfill(KVTarget.Root.Seg("Title"), _ => "m2", overwrite: true)),
         ]);
+        var order = JsonSerializer.Deserialize<Order>(JsonSerializer.Serialize(Committed(), Json), Options(definition))!;
 
-        var order = JsonSerializer.Deserialize<Order>(json, Options(definition))!;
+        await ((Func<Task>)(() => KVDocuments.MigrateAsync([order]))).Should().ThrowAsync<TimeoutException>();
+        order.State.GetStatus().Should().Be(KVStateStatus.NeedsMigration);
+        order.State.GetOverlay().Snapshot.LastMigration.Should().BeNull("m1 had run, but its commit would be lost");
 
-        ((Action)(() => order.State.Migrate())).Should().Throw<InvalidOperationException>().WithMessage("*MigrateBatchAsync*");
-
-        var results = await KVMigrator.MigrateBatchAsync([new KVMigrationSubject { Key = order.Id, Snapshot = order.State.GetOverlay().Snapshot }], definition);
-        order.State.Bind();
-
-        results.Single().Commits.Select(commit => commit.MigrationId).Should().Equal("m1", "m2");
-        order.State.Title.Should().Be("Fetched");
+        isDown = false;
+        (await KVDocuments.MigrateAsync([order]))[0].Commits.Should().HaveCount(2);
+        order.State.Title.Should().Be("m2");
     }
 
     [Fact]
-    public void ADraftFromBeforeAMigration_MovesOntoTheMigratedOrder()
+    public async Task AStateWhoseSnapshotWasMigratedDirectly_IsReadyToBind()
+    {
+        var definition = OrderState.Build([Retitle("m1")]);
+        var order = JsonSerializer.Deserialize<Order>(JsonSerializer.Serialize(Committed(), Json), Options(definition))!;
+
+        await KVMigrator.MigrateBatchAsync([new KVMigrationSubject { Key = order.Id, Snapshot = order.State.GetOverlay().Snapshot }], definition);
+
+        order.State.GetStatus().Should().Be(KVStateStatus.ReadyToBind);
+        ((Action)(() => _ = order.State.Title)).Should().Throw<InvalidOperationException>().WithMessage("*Call Bind()*");
+        order.State.Bind().Title.Should().Be("Migrated");
+    }
+
+    [Fact]
+    public async Task ADraftFromBeforeAMigration_MovesOntoTheMigratedOrder()
     {
         var old = Committed();
         var oldDraft = Draft(old);
@@ -240,9 +332,9 @@ public sealed class StateSerializationTests
         draft.State.GetStatus().Should().Be(KVStateStatus.NeedsMigration);
         ((Action)(() => _ = draft.State.Title)).Should().Throw<InvalidOperationException>().WithMessage("*MigrateDraft*");
 
-        ((Action)(() => draft.State.Migrate())).Should().Throw<InvalidOperationException>().WithMessage("*MigrateDraft*");
-        order.State.Migrate();
-        draft.State.MigrateDraft(order.State).Outcome.Should().Be(KVDraftMigrationOutcome.Rebased);
+        await ((Func<Task>)(() => KVDocuments.MigrateAsync([new Order { State = draft.State }]))).Should().ThrowAsync<InvalidOperationException>().WithMessage("*MigrateDraft*");
+        await KVDocuments.MigrateAsync([order]);
+        (await KVDocuments.MigrateDraftsAsync(order, [draft.State]))[0].Outcome.Should().Be(KVDraftMigrationOutcome.Rebased);
 
         draft.State.Title.Should().Be("Migrated");
         draft.State.CustomerName.Should().Be("Ann's choice");
@@ -317,7 +409,7 @@ public sealed class StateSerializationTests
     }
 
     [Fact]
-    public void AParentThatNeedsMigrating_IsRejected()
+    public async Task AParentThatNeedsMigrating_IsRejected()
     {
         var old = OrderState.Build([], inheritCustomer: true);
         var parent = Committed(old);
@@ -328,11 +420,11 @@ public sealed class StateSerializationTests
         parent = JsonSerializer.Deserialize<Order>(parentJson, migrated)!;
         child = JsonSerializer.Deserialize<Order>(childJson, migrated)!;
 
-        child.State.Migrate().Should().HaveCount(1);
+        (await KVDocuments.MigrateAsync([child]))[0].Commits.Should().HaveCount(1);
         child.State.GetStatus().Should().Be(KVStateStatus.NeedsParent, "migrating does not replace the parent");
-        ((Action)(() => child.State.Bind(parent.State))).Should().Throw<InvalidOperationException>().WithMessage("*Migrate()*");
+        ((Action)(() => child.State.Bind(parent.State))).Should().Throw<InvalidOperationException>().WithMessage("*KVDocuments.MigrateAsync*");
 
-        parent.State.Migrate();
+        await KVDocuments.MigrateAsync([parent]);
         child.State.Bind(parent.State).CustomerName.Should().Be("Bob");
     }
 
@@ -390,6 +482,15 @@ public sealed class StateSerializationTests
 
     private static KVMigration Retitle(string id) =>
         KVMigration.Define(id, steps => steps.Backfill(KVTarget.Root.Seg("Title"), _ => "Migrated", overwrite: true));
+
+    // Gives every state a title made of its key, prepared for all of them at once.
+    private static KVMigration Fetch(string id, List<string> calls) => KVMigration.Define(id, steps => steps
+        .Prepare((subjects, _) =>
+        {
+            calls.Add($"{id}: {string.Join(' ', subjects.Select(subject => subject.Key))}");
+            return Task.FromResult<object?>(subjects.Select(subject => subject.Key).Distinct().ToDictionary(key => key, key => $"{id} {key}"));
+        })
+        .Backfill(KVTarget.Root.Seg("Title"), view => view.Context.PreparedAs<Dictionary<object, string>>()[view.Context.Key], overwrite: true));
 
     private static JsonSerializerOptions Options(KVNodeDefinition definition) => new JsonSerializerOptions().AddKVState<OrderState>(definition);
 

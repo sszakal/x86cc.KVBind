@@ -10,62 +10,17 @@ namespace x86cc.KVBind.Core.Migrations;
 public static partial class KVMigrator
 {
     /// <summary>
-    /// Moves a draft with pending migrations onto <paramref name="head"/>, the aggregate's latest snapshot,
-    /// which must already be fully migrated. The draft's base stays
-    /// immutable: the base and the draft's view (base plus changes) are migrated as throwaway copies, the
-    /// draft's changes are re-derived in the new layout, and they are merged with everything the head holds
-    /// that the base did not (other users' commits and the migration commits alike). Every conflict is
-    /// resolved with <paramref name="onConflict"/>, so the rebase completes in one call and the draft ends up
-    /// based on <paramref name="head"/>. A draft whose base had the same migrations as the head is left
-    /// alone (<see cref="KVDraftMigrationOutcome.AlreadyCurrent"/>); catching up on ordinary commits is the
-    /// normal, interactive rebase. A rebase in progress is abandoned and redone. Change reactions do not run:
-    /// conflicts on computed fields (<c>Computed()</c>) take the head's value and are not reported, so call
-    /// <c>root.Recompute()</c> after binding the draft to recalculate them. Prepare phases only run on the batch path
-    /// (<see cref="RebaseDraftsAsync(IReadOnlyList{KVDraftMigrationSubject}, KVNodeDefinition, KVConflictResolution, CancellationToken)"/>).
-    /// </summary>
-    public static KVDraftMigrationResult RebaseDraft(
-        KVOverlay draft,
-        KVSnapshot head,
-        KVNodeDefinition definition,
-        KVConflictResolution onConflict = KVConflictResolution.Theirs)
-    {
-        ArgumentNullException.ThrowIfNull(draft);
-        ArgumentNullException.ThrowIfNull(head);
-        ArgumentNullException.ThrowIfNull(definition);
-        RequireCurrentHead(head, definition);
-
-        var run = DraftMigrationRun.Start(draft, head, definition, onConflict, key: null, definition.MigrationList);
-        RunMigrations([run], definition.MigrationList);
-        return run.Finish();
-    }
-
-    /// <summary>
-    /// Moves a draft with pending migrations onto <paramref name="head"/> using an explicit migration list
-    /// (those after the last one the draft's base had, up to the last one the head had). No definition here, so no
-    /// inherited members are known and nothing is stripped. See
-    /// <see cref="RebaseDraft(KVOverlay, KVSnapshot, KVNodeDefinition, KVConflictResolution)"/>.
-    /// </summary>
-    public static KVDraftMigrationResult RebaseDraft(
-        KVOverlay draft,
-        KVSnapshot head,
-        IEnumerable<KVMigration> migrations,
-        KVConflictResolution onConflict = KVConflictResolution.Theirs)
-    {
-        ArgumentNullException.ThrowIfNull(draft);
-        ArgumentNullException.ThrowIfNull(head);
-        ArgumentNullException.ThrowIfNull(migrations);
-
-        var list = new KVMigrationList(migrations);
-        var run = DraftMigrationRun.Start(draft, head, definition: null, onConflict, key: null, list);
-        RunMigrations([run], list);
-        return run.Finish();
-    }
-
-    /// <summary>
-    /// Moves a batch of drafts onto their aggregates' (already migrated) heads, as
-    /// <see cref="RebaseDraft(KVOverlay, KVSnapshot, KVNodeDefinition, KVConflictResolution)"/> does for one.
-    /// Each migration's prepare phase runs once over the drafts that still need it; it receives each draft's
-    /// view (base plus changes) as the subject's snapshot, and the base and the draft of one subject share
+    /// Moves drafts with pending migrations onto their aggregates' latest snapshots (heads), which must already be fully
+    /// migrated. A draft's base stays immutable: the base and the draft's view (base plus changes) are migrated as
+    /// throwaway copies, the draft's changes are re-derived in the new layout, and they are merged with everything the
+    /// head holds that the base did not (other users' commits and the migration commits alike). Every conflict is
+    /// resolved with <paramref name="onConflict"/>, so the rebase completes in one call and the draft ends up based on
+    /// its head. A draft whose base had the same migrations as the head is left alone
+    /// (<see cref="KVDraftMigrationOutcome.AlreadyCurrent"/>); catching up on ordinary commits is the normal,
+    /// interactive rebase. A rebase in progress is abandoned and redone. Change reactions do not run: conflicts on
+    /// computed fields (<c>Computed()</c>) take the head's value and are not reported, so call <c>root.Recompute()</c>
+    /// after binding the draft to recalculate them. Each migration's prepare phase runs once over the drafts that still
+    /// need it; it receives each draft's view as the subject's snapshot, and the base and the draft of one subject share
     /// the prepared data. Results are returned in subject order.
     /// </summary>
     public static Task<IReadOnlyList<KVDraftMigrationResult>> RebaseDraftsAsync(
@@ -86,7 +41,7 @@ public static partial class KVMigrator
     }
 
     /// <summary>
-    /// Batch variant of <see cref="RebaseDraft(KVOverlay, KVSnapshot, IEnumerable{KVMigration}, KVConflictResolution)"/>
+    /// As <see cref="RebaseDraftsAsync(IReadOnlyList{KVDraftMigrationSubject}, KVNodeDefinition, KVConflictResolution, CancellationToken)"/>,
     /// over an explicit migration list.
     /// </summary>
     public static Task<IReadOnlyList<KVDraftMigrationResult>> RebaseDraftsAsync(
@@ -226,7 +181,7 @@ public static partial class KVMigrator
             KVSnapshot head,
             KVNodeDefinition? definition,
             KVConflictResolution onConflict,
-            object? key,
+            object key,
             bool abandonedRebase)
         {
             this.draft = draft;
@@ -257,14 +212,14 @@ public static partial class KVMigrator
             }
         }
 
-        public object? Key { get; }
+        public object Key { get; }
 
         // The draft as if it were committed (base plus changes), in the layout of the last applied migration.
         public KVSnapshot DraftView { get; } = null!;
 
         // The prepare phase is shown the draft's view, keyed like the draft.
         public KVMigrationSubject PrepareSubject
-            => this.prepareSubject ??= new KVMigrationSubject { Key = this.Key!, Snapshot = this.DraftView };
+            => this.prepareSubject ??= new KVMigrationSubject { Key = this.Key, Snapshot = this.DraftView };
 
         private bool IsCurrent => string.Equals(this.fromMigration, this.head.LastMigration, StringComparison.Ordinal);
 
@@ -273,7 +228,7 @@ public static partial class KVMigrator
             KVSnapshot head,
             KVNodeDefinition? definition,
             KVConflictResolution onConflict,
-            object? key,
+            object key,
             KVMigrationList migrations)
         {
             ArgumentNullException.ThrowIfNull(draft);

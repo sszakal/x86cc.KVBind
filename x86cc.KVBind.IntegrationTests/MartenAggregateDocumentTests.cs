@@ -171,7 +171,7 @@ public sealed class MartenAggregateDocumentTests : PostgresMartenTestBase
     }
 }
 
-public sealed class SalesOrder
+public sealed class SalesOrder : IKVDocument<Guid, SalesOrderState>
 {
     public Guid Id { get; set; }
 

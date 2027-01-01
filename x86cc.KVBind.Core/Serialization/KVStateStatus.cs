@@ -6,9 +6,12 @@ public enum KVStateStatus
     /// <summary>Bound to its data: it can be read, edited and saved.</summary>
     Bound,
 
+    /// <summary>Nothing it waited for is missing any more: call <c>state.Bind()</c>.</summary>
+    ReadyToBind,
+
     /// <summary>
-    /// Migrations are pending: run them with <see cref="KVStateExtensions.Migrate"/>, or move a draft onto the migrated
-    /// aggregate with <see cref="KVStateExtensions.MigrateDraft"/>.
+    /// Migrations are pending: run them with <see cref="KVDocuments.MigrateAsync"/>, or move a draft onto the migrated
+    /// aggregate with <see cref="KVDocuments.MigrateDraftsAsync"/>.
     /// </summary>
     NeedsMigration,
 

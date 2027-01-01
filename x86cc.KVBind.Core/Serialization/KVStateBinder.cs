@@ -43,23 +43,28 @@ internal static class KVStateBinder
         if (stored.RebaseTarget is not null) overlay.RestoreRebaseState(stored.RebaseTarget, stored.Conflicts ?? []);
 
         root.Loaded = (overlay, definition);
-        if (StatusOf(root) == KVStateStatus.Bound) BindNow(root);
+        if (StatusOf(root) == KVStateStatus.ReadyToBind) BindNow(root);
     }
 
-    // What the state waits for; Bound when nothing keeps it from being bound.
+    // What the state waits for.
     public static KVStateStatus StatusOf(KVRootNode root)
     {
         if (root.IsBound) return KVStateStatus.Bound;
         if (root.Loaded is not var (overlay, definition)) return KVStateStatus.Empty;
         if (overlay.Snapshot.HasPendingMigrations(definition)) return KVStateStatus.NeedsMigration;
         if (overlay.IsRebasing) return KVStateStatus.Rebasing;
-        return overlay is { IsMarkedChild: true, HasInheritance: false } ? KVStateStatus.NeedsParent : KVStateStatus.Bound;
+        return overlay is { IsMarkedChild: true, HasInheritance: false } ? KVStateStatus.NeedsParent : KVStateStatus.ReadyToBind;
     }
 
-    public static bool HasPendingPrepare(KVSnapshot snapshot, KVNodeDefinition definition)
+    public static KVOverlay RequireCommitted(KVRootNode state)
     {
-        var applied = definition.MigrationList.CountApplied(snapshot.LastMigration);
-        return Enumerable.Range(applied, definition.MigrationList.Count - applied).Any(position => definition.MigrationList[position].Prepare is not null);
+        ArgumentNullException.ThrowIfNull(state);
+        var status = state.GetStatus();
+        if (status != KVStateStatus.Bound) throw NotUsable(state, status);
+
+        var overlay = state.Model.Overlay;
+        if (overlay.IsDraft) throw new InvalidOperationException($"This '{state.GetType().Name}' is a draft; the committed state is needed.");
+        return overlay;
     }
 
     public static bool IsRebasing(KVRootNode root) => OverlayOf(root).IsRebasing;
@@ -79,9 +84,10 @@ internal static class KVStateBinder
     public static InvalidOperationException NotUsable(KVRootNode root, KVStateStatus status) => new(status switch
     {
         KVStateStatus.NeedsMigration when root.Loaded is { Overlay.IsDraft: true } =>
-            $"The draft '{root.GetType().Name}' was stored before the newest migration. Move it onto the migrated aggregate (MigrateDraft).",
+            $"The draft '{root.GetType().Name}' was stored before the newest migration. Move it onto the migrated aggregate (KVDocuments.MigrateDraftsAsync).",
         KVStateStatus.NeedsMigration =>
-            $"'{root.GetType().Name}' has pending migrations. Call Migrate() and save the commits it returns.",
+            $"'{root.GetType().Name}' has pending migrations. Run them (KVDocuments.MigrateAsync) and save the commits it returns.",
+        KVStateStatus.ReadyToBind => $"'{root.GetType().Name}' is not bound yet. Call Bind().",
         KVStateStatus.NeedsParent => $"'{root.GetType().Name}' inherits from a parent. Call Bind(parent).",
         KVStateStatus.Rebasing => $"The draft '{root.GetType().Name}' is being rebased. Finish the rebase (GetOverlay().FinishRebase()), then call Bind().",
         _ => $"'{root.GetType().Name}' holds no data. Create it with KVRootNode.CreateNew, or read it from JSON with options that AddKVState was called on.",

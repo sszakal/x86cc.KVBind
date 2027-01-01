@@ -50,7 +50,7 @@ builder.Migration("2026-04-15-person-to-company", m => m.ReplaceNestedType(
 ## Applying
 
 ```csharp
-var commits = KVMigrator.Migrate(snapshot, definition);   // one chained commit per pending migration
+var commits = await KVMigrator.MigrateAsync(id, snapshot, definition);   // one chained commit per pending migration
 ```
 
 ## Drafts
@@ -58,12 +58,13 @@ var commits = KVMigrator.Migrate(snapshot, definition);   // one chained commit 
 A draft's base is a past commit and is never migrated in place. After migrating (and saving) the aggregate's snapshot, move each draft onto it:
 
 ```csharp
-var result = KVMigrator.RebaseDraft(draft, migratedSnapshot, definition);   // conflicts → committed side by default
+var subject = new KVDraftMigrationSubject { Key = id, Draft = draft, Head = migratedSnapshot };
+var result = (await KVMigrator.RebaseDraftsAsync([subject], definition))[0];   // conflicts → committed side by default
 // result.ResolvedConflicts / result.RemovedByMigration: what the draft lost; show them to the user
-root.NotifyReplaced();                                                       // after binding: no reactions ran
+root.Recompute();                                                              // after binding: no reactions ran
 ```
 
-Batch: `KVMigrator.RebaseDraftsAsync(subjects, definition)` runs each prepare once over the drafts. Value factories run on the snapshot, the draft's base and its view, so keep them deterministic (no `Guid.NewGuid()` / now — they surface as conflicts; take those from `Prepare`, keyed by aggregate). Test drafts in `Core/Migrations/DraftMigrationTests`.
+Each prepare runs once over all drafts passed. There is no synchronous way to migrate, so no migration can run without its `Prepare`. Value factories run on the snapshot, the draft's base and its view, so keep them deterministic (no `Guid.NewGuid()` / now — they surface as conflicts; take those from `Prepare`, keyed by aggregate). Test drafts in `Core/Migrations/DraftMigrationTests`.
 
 ## Two correctness traps
 

@@ -26,7 +26,7 @@ public class MigrationCommitTests
             if (removeLast) steps.Remove(contact);
         });
 
-        var commit = KVMigrator.Migrate(snapshot, [migration]).Single();
+        var commit = MigrateNow.Snapshot(snapshot, [migration]).Single();
 
         snapshot.Data.ContainsKey("Contact/Mobile").Should().Be(expectRenamed);
         snapshot.Data.ContainsKey("Contact/Phone").Should().BeFalse();
@@ -36,6 +36,25 @@ public class MigrationCommitTests
         commit.Changes = new KVDictionary(commit.Changes.Reverse());
         before.Apply(commit);
         before.Data.Should().BeEquivalentTo(snapshot.Data);
+    }
+
+    [Fact]
+    public async Task WhenAMigrationFails_TheSnapshotsAreAsBefore()
+    {
+        var migrations = new[]
+        {
+            KVMigration.Define("first", m => m.Backfill(KVTarget.Root.Seg("A"), _ => "a")),
+            KVMigration.Define("second", m => m.Prepare((_, _) => throw new TimeoutException())),
+        };
+        var subjects = Enumerable.Range(1, 2).Select(id => new KVMigrationSubject { Key = id, Snapshot = new KVSnapshot { ModifiedBy = "ann", Data = new KVDictionary { ["Title"] = "T" } } }).ToList();
+
+        await ((Func<Task>)(() => KVMigrator.MigrateBatchAsync(subjects, migrations))).Should().ThrowAsync<TimeoutException>();
+
+        foreach (var snapshot in subjects.Select(subject => subject.Snapshot))
+        {
+            snapshot.Data.Keys.Should().Equal("Title");
+            (snapshot.LastMigration, snapshot.LastCommitId, snapshot.ModifiedBy).Should().Be((null, null, "ann"));
+        }
     }
 
     [Fact]
@@ -110,7 +129,7 @@ public class MigrationCommitTests
         var snapshot = new KVSnapshot();
         snapshot.Data["Legacy"] = "x";
 
-        var commits = KVMigrator.BuildCommits(snapshot, definition);
+        var commits = MigrateNow.Snapshot(snapshot.Clone(), definition);
 
         commits.Select(commit => commit.MigrationId).Should().Equal("v2", "v3");
     }
@@ -140,15 +159,15 @@ public class MigrationCommitTests
         fresh.LastMigration.Should().Be("v3");
 
         // It is already current → no migration commits, and the backfills never touch its data.
-        KVMigrator.BuildCommits(fresh, definition).Should().BeEmpty();
-        KVMigrator.Migrate(fresh, definition).Should().BeEmpty();
+        MigrateNow.Snapshot(fresh.Clone(), definition).Should().BeEmpty();
+        MigrateNow.Snapshot(fresh, definition).Should().BeEmpty();
         fresh.Data.Should().NotContainKey("A");
         fresh.Data.Should().NotContainKey("B");
 
         // Contrast / footgun: any other new snapshot is taken for data from before the first migration, so every
         // migration would run on it.
         var unstamped = new KVSnapshot();
-        KVMigrator.BuildCommits(unstamped, definition)
+        MigrateNow.Snapshot(unstamped.Clone(), definition)
             .Select(commit => commit.MigrationId).Should().Equal("v2", "v3");
     }
 
@@ -168,7 +187,7 @@ public class MigrationCommitTests
         stamped.Should().BeSameAs(snapshot);
         stamped.LastMigration.Should().Be("v3");
         stamped.Data.Should().ContainKey("Title");
-        KVMigrator.BuildCommits(stamped, definition).Should().BeEmpty();
+        MigrateNow.Snapshot(stamped.Clone(), definition).Should().BeEmpty();
     }
 
     [Fact]
@@ -210,12 +229,12 @@ public class MigrationCommitTests
         var all = new KVSnapshot();
         var hadFirst = new KVSnapshot { LastMigration = "zebra" };
 
-        KVMigrator.Migrate(all, migrations).Select(commit => commit.MigrationId).Should().Equal("zebra", "10", "9 with spaces/and-slash");
-        KVMigrator.Migrate(hadFirst, migrations).Select(commit => commit.MigrationId).Should().Equal("10", "9 with spaces/and-slash");
+        MigrateNow.Snapshot(all, migrations).Select(commit => commit.MigrationId).Should().Equal("zebra", "10", "9 with spaces/and-slash");
+        MigrateNow.Snapshot(hadFirst, migrations).Select(commit => commit.MigrationId).Should().Equal("10", "9 with spaces/and-slash");
 
         all.Data["Trace"].Value.Should().Be("123");
         hadFirst.LastMigration.Should().Be("9 with spaces/and-slash");
-        KVMigrator.Migrate(all, migrations).Should().BeEmpty("nothing is registered after the last one it had");
+        MigrateNow.Snapshot(all, migrations).Should().BeEmpty("nothing is registered after the last one it had");
     }
 
     // Two teams release in turn: whoever comes second registers at the end, and the data that had the first gets it.
@@ -224,9 +243,9 @@ public class MigrationCommitTests
     {
         KVMigration[] released = [KVMigration.Define("b", m => m.Backfill(KVTarget.Root.Seg("B"), _ => "b"))];
         var snapshot = new KVSnapshot();
-        KVMigrator.Migrate(snapshot, released);
+        MigrateNow.Snapshot(snapshot, released);
 
-        var commits = KVMigrator.Migrate(snapshot, [.. released, KVMigration.Define("a", m => m.Backfill(KVTarget.Root.Seg("A"), _ => "a"))]);
+        var commits = MigrateNow.Snapshot(snapshot, [.. released, KVMigration.Define("a", m => m.Backfill(KVTarget.Root.Seg("A"), _ => "a"))]);
 
         commits.Select(commit => commit.MigrationId).Should().Equal("a");
         snapshot.Data.Keys.Should().BeEquivalentTo("A", "B");
@@ -244,10 +263,10 @@ public class MigrationCommitTests
 
         foreach (var act in new Action[]
                  {
-                     () => KVMigrator.Migrate(newer, definition),
-                     () => KVMigrator.Migrate(newer, []),
+                     () => MigrateNow.Snapshot(newer, definition),
+                     () => MigrateNow.Snapshot(newer, []),
                      () => newer.HasPendingMigrations(definition),
-                     () => KVMigrator.RebaseDraft(KVOverlay.Create(newer.Clone(), "bob"), definition.NewSnapshot(), definition),
+                     () => MigrateNow.Draft(KVOverlay.Create(newer.Clone(), "bob"), definition.NewSnapshot(), definition),
                  })
         {
             act.Should().Throw<InvalidOperationException>().WithMessage("*'from-a-newer-release'*not registered*");
@@ -263,7 +282,7 @@ public class MigrationCommitTests
     {
         KVMigration[] migrations = [KVMigration.Define("same", _ => { }), KVMigration.Define("same", _ => { })];
 
-        var act = () => KVMigrator.Migrate(new KVSnapshot(), migrations);
+        var act = () => MigrateNow.Snapshot(new KVSnapshot(), migrations);
 
         act.Should().Throw<InvalidOperationException>().WithMessage("*'same' is already registered*");
         FluentActions.Invoking(() => KVMigration.Define(" ", _ => { })).Should().Throw<ArgumentException>();
@@ -295,7 +314,7 @@ public class MigrationCommitTests
             KVMigration.Define("no-description", _ => { }),
         ];
 
-        var commits = KVMigrator.Migrate(snapshot, migrations);
+        var commits = MigrateNow.Snapshot(snapshot, migrations);
 
         commits.Select(commit => commit.Title).Should().Equal("Migration: 2026-12-27-rename-applicant", "Migration: no-description");
         commits.Select(commit => commit.Description).Should().Equal("InsuredName became ApplicantName.", null);
@@ -316,11 +335,11 @@ public class MigrationCommitTests
 
         // Snapshot already at the newest version: the fast path returns empty and never touches the list.
         var current = new KVSnapshot { LastMigration = "v3" };
-        KVMigrator.BuildCommits(current, definition).Should().BeEmpty();
+        MigrateNow.Snapshot(current.Clone(), definition).Should().BeEmpty();
 
         // Snapshot one behind: only the v3 tail runs; the applied v2 step is never invoked (no throw).
         var behind = new KVSnapshot { LastMigration = "v2" };
-        var commits = KVMigrator.Migrate(behind, definition);
+        var commits = MigrateNow.Snapshot(behind, definition);
 
         commits.Select(commit => commit.MigrationId).Should().Equal("v3");
         behind.Data["Y"].Value.Should().Be("y");
@@ -348,7 +367,7 @@ public class MigrationCommitTests
                 .RenameField(KVTarget.Root.Seg("Claimant").OfType("PERSON").Seg("Name"), "FullName")),
         };
 
-        var commits = KVMigrator.BuildCommits(snapshot, migrations);
+        var commits = MigrateNow.Snapshot(snapshot.Clone(), migrations);
 
         commits.Should().HaveCount(2);
         commits[0].MigrationId.Should().Be("v2");
@@ -384,7 +403,7 @@ public class MigrationCommitTests
 
         var migration = KVMigration.Define("v2", m => m.RenameSegment("DamagedItems", "Damages"));
 
-        KVMigrator.Migrate(snapshot, new[] { migration });
+        MigrateNow.Snapshot(snapshot, new[] { migration });
 
         InlineSnapshot.Validate(MigrationText.Changes(V1Snapshot(), snapshot), """
             (none) → v2
@@ -412,7 +431,7 @@ public class MigrationCommitTests
         var migration = KVMigration.Define("v2", m => m
             .Backfill(KVTarget.Root.Seg("Status"), _ => "draft"));
 
-        var commits = KVMigrator.BuildCommits(snapshot, new[] { migration });
+        var commits = MigrateNow.Snapshot(snapshot.Clone(), new[] { migration });
 
         commits.Should().HaveCount(1);
         commits[0].Changes.Should().BeEmpty();
@@ -434,7 +453,7 @@ public class MigrationCommitTests
             KVMigration.Define("v2", m => m.Backfill(KVTarget.Root.Seg("Priority"), _ => "medium")),
         };
 
-        var commits = KVMigrator.BuildCommits(snapshot, migrations);
+        var commits = MigrateNow.Snapshot(snapshot.Clone(), migrations);
 
         commits.Should().HaveCount(1);
         commits[0].MigrationId.Should().Be("v2");
