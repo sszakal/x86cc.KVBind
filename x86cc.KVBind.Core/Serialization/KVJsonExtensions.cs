@@ -82,7 +82,7 @@ public static class KVJsonExtensions
         var seen = new HashSet<Type>();
         var unsaved = new List<string>();
         Visit(state);
-        foreach (var type in NodeTypes(definition, [])) Visit(type);
+        foreach (var type in NodeTypes(definition)) Visit(type);
         if (unsaved.Count == 0) return;
 
         throw new InvalidOperationException(
@@ -106,25 +106,8 @@ public static class KVJsonExtensions
         }
     }
 
-    // The types of all items and nested nodes; a definition may contain itself.
-    private static HashSet<Type> NodeTypes(KVNodeDefinition definition, HashSet<KVNodeDefinition> visited)
-    {
-        var types = new HashSet<Type>();
-        if (!visited.Add(definition)) return types;
-
-        foreach (var group in definition.Nodes) types.UnionWith(NodeTypes(group, visited));
-        foreach (var item in definition.Collections.SelectMany(collection => collection.ItemDefinitionsByType.Values))
-        {
-            types.Add(item.ModelType);
-            types.UnionWith(NodeTypes(item.NodeDefinition, visited));
-        }
-
-        foreach (var type in definition.NestedNodes.SelectMany(nested => nested.TypeDefinitionsByToken.Values))
-        {
-            types.Add(type.ModelType);
-            types.UnionWith(NodeTypes(type.NodeDefinition, visited));
-        }
-
-        return types;
-    }
+    // The types of all items and nested nodes.
+    private static IEnumerable<Type> NodeTypes(KVNodeDefinition definition) => definition.SelfAndDescendants().SelectMany(node =>
+        node.Collections.SelectMany(collection => collection.ItemDefinitionsByType.Values, (_, item) => item.ModelType)
+            .Concat(node.NestedNodes.SelectMany(nested => nested.TypeDefinitionsByToken.Values, (_, type) => type.ModelType)));
 }

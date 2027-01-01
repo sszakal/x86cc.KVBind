@@ -22,24 +22,6 @@ internal static class KVDefinitionPaths
         return segments.Length > 0 && IsComputedField(root, segments, 0, string.Empty, typeAt);
     }
 
-    // True when a Computed() field is declared anywhere beneath the definition. Definitions can be recursive,
-    // so each one is visited once.
-    internal static bool ContainsComputed(KVNodeDefinition definition) =>
-        ContainsComputed(definition, new HashSet<KVNodeDefinition>(ReferenceEqualityComparer.Instance));
-
-    private static bool ContainsComputed(KVNodeDefinition definition, HashSet<KVNodeDefinition> visited)
-    {
-        if (!visited.Add(definition))
-        {
-            return false;
-        }
-
-        return definition.Fields.Any(static field => field.IsComputed)
-            || definition.Nodes.Any(node => ContainsComputed(node, visited))
-            || definition.Collections.Any(collection => collection.ItemDefinitionsByToken.Values.Any(item => ContainsComputed(item.NodeDefinition, visited)))
-            || definition.NestedNodes.Any(nested => nested.TypeDefinitionsByToken.Values.Any(type => ContainsComputed(type.NodeDefinition, visited)));
-    }
-
     private static bool IsComputedField(KVNodeDefinition node, string[] segments, int index, string prefix, Func<string, string?> typeAt)
     {
         var segment = segments[index];

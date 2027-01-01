@@ -192,7 +192,7 @@ internal static class KVChangeReactionRuntime
 
     private static void Recompute(KVReactionExecutionState state, KVNode node, IReadOnlyList<string> changedPaths)
     {
-        foreach (var child in ChildNodes(node))
+        foreach (var child in node.Children())
         {
             Recompute(state, child, changedPaths);
         }
@@ -236,35 +236,6 @@ internal static class KVChangeReactionRuntime
         return false;
     }
 
-    // Field groups, then collection items, then active nested nodes.
-    private static IEnumerable<KVNode> ChildNodes(KVNode node)
-    {
-        foreach (var nodeDefinition in node.Definition.Nodes)
-        {
-            yield return nodeDefinition.GetChildNode(node);
-        }
-
-        foreach (var collectionDefinition in node.Definition.Collections)
-        {
-            var collection = collectionDefinition.GetCollection(node);
-            foreach (var itemId in collection.GetActiveItemIds())
-            {
-                if (collection.GetById(itemId) is { } item)
-                {
-                    yield return item;
-                }
-            }
-        }
-
-        foreach (var nestedDefinition in node.Definition.NestedNodes)
-        {
-            if (node.GetActiveNestedNode(nestedDefinition) is { } nestedNode)
-            {
-                yield return nestedNode;
-            }
-        }
-    }
-
     private static void NotifyReplaced(KVReactionExecutionState state, KVNode node, string replacedPath)
     {
         var nodePath = node.GetCanonicalPath();
@@ -273,7 +244,7 @@ internal static class KVChangeReactionRuntime
         // Neither inside the replaced subtree nor on the way to it.
         if (relativePath is null && !KVPath.IsSameOrDescendant(nodePath, replacedPath)) return;
 
-        NotifyReplacedDescendants(state, node, replacedPath);
+        foreach (var child in node.Children()) NotifyReplaced(state, child, replacedPath);
         if (node.IsDetached) return;
 
         // A node inside the replaced subtree was replaced as a whole: every one of its reactions applies.
@@ -284,39 +255,6 @@ internal static class KVChangeReactionRuntime
             if (reaction.Pattern.MatchesAtOrUnder(changedPath))
             {
                 InvokeReaction(state, node, nodePath, reaction, changedPath, oldValue: null, newValue: null, KVChangeKind.Replaced);
-            }
-        }
-    }
-
-    // Field groups, then collection items, then active nested nodes.
-    private static void NotifyReplacedDescendants(KVReactionExecutionState state, KVNode node, string replacedPath)
-    {
-        foreach (var nodeDefinition in node.Definition.Nodes)
-        {
-            NotifyReplaced(state, nodeDefinition.GetChildNode(node), replacedPath);
-        }
-
-        foreach (var collectionDefinition in node.Definition.Collections)
-        {
-            NotifyReplacedItems(state, collectionDefinition.GetCollection(node), replacedPath);
-        }
-
-        foreach (var nestedDefinition in node.Definition.NestedNodes)
-        {
-            if (node.GetActiveNestedNode(nestedDefinition) is { } nestedNode)
-            {
-                NotifyReplaced(state, nestedNode, replacedPath);
-            }
-        }
-    }
-
-    private static void NotifyReplacedItems(KVReactionExecutionState state, IKVCollectionNode collection, string replacedPath)
-    {
-        foreach (var itemId in collection.GetActiveItemIds())
-        {
-            if (collection.GetById(itemId) is { } item)
-            {
-                NotifyReplaced(state, item, replacedPath);
             }
         }
     }

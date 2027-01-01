@@ -46,26 +46,14 @@ internal static class KVPatchRuntime
         return new InvalidOperationException($"Patch operation '{operation.OperationCode}' for '{operation.Path}' is not allowed: '{memberPath}' is patch read-only.");
     }
 
-    // True when the definition declares a PatchReadOnly() member anywhere beneath it. Definitions can be
-    // recursive (a nested type whose items hold that type again), so each one is visited once. A computed
-    // field does not count: a reset or discard around it is recalculated, not blocked.
+    // True when the definition declares a PatchReadOnly() member anywhere beneath it. A computed field does not count: a
+    // reset or discard around it is recalculated, not blocked.
     internal static bool ContainsPatchReadOnly(KVNodeDefinition definition) =>
-        ContainsPatchReadOnly(definition, new HashSet<KVNodeDefinition>(ReferenceEqualityComparer.Instance));
-
-    private static bool ContainsPatchReadOnly(KVNodeDefinition definition, HashSet<KVNodeDefinition> visited)
-    {
-        if (!visited.Add(definition))
-        {
-            return false;
-        }
-
-        return definition.Fields.Any(static field => field.IsPatchReadOnly && !field.IsComputed)
-            || definition.Nodes.Any(node => node.IsPatchReadOnly || ContainsPatchReadOnly(node, visited))
-            || definition.Collections.Any(collection => collection.IsPatchReadOnly
-                || collection.ItemDefinitionsByToken.Values.Any(item => ContainsPatchReadOnly(item.NodeDefinition, visited)))
-            || definition.NestedNodes.Any(nested => nested.IsPatchReadOnly
-                || nested.TypeDefinitionsByToken.Values.Any(type => ContainsPatchReadOnly(type.NodeDefinition, visited)));
-    }
+        definition.SelfAndDescendants().Any(node =>
+            node.Fields.Exists(field => field.IsPatchReadOnly && !field.IsComputed)
+            || node.Nodes.Exists(group => group.IsPatchReadOnly)
+            || node.Collections.Exists(collection => collection.IsPatchReadOnly)
+            || node.NestedNodes.Exists(nested => nested.IsPatchReadOnly));
 }
 
 internal static class KVPatchOperationRegistry

@@ -68,7 +68,7 @@ public class KVNodeDefinition : KVDefinition
 
     // True when a Computed() field is declared anywhere beneath this definition. Read at runtime only, once
     // the definition is built.
-    internal bool ContainsComputed => this.containsComputed ??= KVDefinitionPaths.ContainsComputed(this);
+    internal bool ContainsComputed => this.containsComputed ??= this.SelfAndDescendants().Any(definition => definition.Fields.Exists(declared => declared.IsComputed));
 
     // Custom patch operations declared on this node with Operation(...): a patch addressed to the node
     // (root "/", a field group, a collection item, an initialized nested node) invokes the mapped method.
@@ -88,6 +88,23 @@ public class KVNodeDefinition : KVDefinition
 
     public KVNestedNodeDefinition? FindNestedNode(string subSegmentPath)
         => (this.nestedNodesByKey ??= BuildIndex(this.NestedNodes)).GetValueOrDefault(subSegmentPath);
+
+    // This definition and those of everything in it, each once: a definition can contain itself (an item whose nested node
+    // holds such items again).
+    internal IReadOnlyCollection<KVNodeDefinition> SelfAndDescendants()
+    {
+        var found = new HashSet<KVNodeDefinition>(ReferenceEqualityComparer.Instance) { this };
+        var pending = new Stack<KVNodeDefinition>(found);
+        while (pending.TryPop(out var next))
+        {
+            var children = next.Nodes
+                .Concat(next.Collections.SelectMany(collection => collection.ItemDefinitionsByToken.Values, (_, item) => item.NodeDefinition))
+                .Concat(next.NestedNodes.SelectMany(nested => nested.TypeDefinitionsByToken.Values, (_, type) => type.NodeDefinition));
+            foreach (var child in children.Where(found.Add)) pending.Push(child);
+        }
+
+        return found;
+    }
 
     internal void AddPatchOperation(KVPatchOperationDescriptor operation)
     {
