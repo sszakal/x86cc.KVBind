@@ -582,7 +582,7 @@ public sealed class KVGroupValueAccessor<TNode>
             return false;
         }
 
-        initialized = !string.IsNullOrWhiteSpace(KVNestedNode.GetItemType(this.node.GetNestedNodeModel(key)));
+        initialized = !string.IsNullOrWhiteSpace(KVTypeToken.Read(this.node.GetNestedNodeModel(key)));
         return true;
     }
 

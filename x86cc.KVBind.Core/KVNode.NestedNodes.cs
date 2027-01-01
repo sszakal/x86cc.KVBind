@@ -10,7 +10,7 @@ public abstract partial class KVNode
 
     internal KVNestedNode? GetActiveNestedNode(KVNestedNodeDefinition definition, KVModel nestedModel)
     {
-        var typeToken = KVNestedNode.GetItemType(nestedModel);
+        var typeToken = KVTypeToken.Read(nestedModel);
         if (string.IsNullOrWhiteSpace(typeToken))
         {
             this.DetachActiveNestedNode(definition.SubSegmentPath);
@@ -45,7 +45,7 @@ public abstract partial class KVNode
 
         var typeDefinition = definition.GetTypeDefinition(token);
         var node = (KVNestedNode)Activator.CreateInstance(typeDefinition.ModelType)!;
-        KVNestedNode.SetItemType(nestedModel, typeDefinition.TypeToken);
+        KVTypeToken.Write(nestedModel, typeDefinition.TypeToken);
         node.BindRuntime(nestedModel, typeDefinition.NodeDefinition, this);
         (this.activeNestedNodes ??= new(StringComparer.Ordinal))[nestedNodeKey] = new ActiveNestedNode(node, typeDefinition.TypeToken, nestedModel);
         return node;
@@ -68,7 +68,7 @@ public abstract partial class KVNode
 
         var definition = this.GetNestedNodeDefinition(nestedNodeKey);
         var nestedModel = this.GetNestedNodeModel(nestedNodeKey);
-        var typeToken = KVNestedNode.GetItemType(nestedModel);
+        var typeToken = KVTypeToken.Read(nestedModel);
         if (string.IsNullOrWhiteSpace(typeToken))
         {
             this.DetachActiveNestedNode(nestedNodeKey);
@@ -109,7 +109,7 @@ public abstract partial class KVNode
             if (value is { IsDetached: false, IsBound: true }) throw BoundElsewhereException(value.GetType());
         }
 
-        var oldTypeToken = KVNestedNode.GetItemType(nestedModel);
+        var oldTypeToken = KVTypeToken.Read(nestedModel);
 
         // The store first: it rejects a change to an inherited node, which must then stay as it is.
         if (value is null || typeDefinition is null)
@@ -122,7 +122,7 @@ public abstract partial class KVNode
 
         ClearNestedNodeModel(nestedModel);
         this.DetachActiveNestedNode(nestedNodeKey);
-        KVNestedNode.SetItemType(nestedModel, typeDefinition.TypeToken);
+        KVTypeToken.Write(nestedModel, typeDefinition.TypeToken);
         value.BindRuntime(nestedModel, typeDefinition.NodeDefinition, this);
         (this.activeNestedNodes ??= new(StringComparer.Ordinal))[nestedNodeKey] = new ActiveNestedNode(value, typeDefinition.TypeToken, nestedModel);
 
@@ -137,7 +137,7 @@ public abstract partial class KVNode
     {
         // Everything stored under the slot except its $type discriminator.
         var prefix = nestedModel.DataPath;
-        nestedModel.Overlay.ResetSubtree(prefix, keepKey: KVPath.Combine(prefix, KVNestedNode.TypeKey));
+        nestedModel.Overlay.ResetSubtree(prefix, keepKey: KVTypeToken.PathFor(prefix));
     }
 
     private KVNestedNodeDefinition GetNestedNodeDefinition(string nestedNodeKey)

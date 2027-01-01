@@ -9,8 +9,6 @@ namespace x86cc.KVBind.Core;
 // works on overlays). Collection items and nested nodes are typed by their stored $type.
 internal static class KVDefinitionPaths
 {
-    private const string TypeKey = "$type";
-
     // True when `path` is a field declared Computed(). `typeAt` returns the type token stored at a path (an
     // item's or a nested node's "$type"), or null when it is unknown; then every type the definition allows
     // there is considered.
@@ -61,13 +59,13 @@ internal static class KVDefinitionPaths
             // Collection/<id>/<member...>: the item's own definition continues after the id.
             if (index + 2 >= segments.Length) return false;
             var itemPath = KVPath.Combine(path, segments[index + 1]);
-            var items = Candidates(collection.ItemDefinitionsByToken, typeAt(KVPath.Combine(itemPath, TypeKey)));
+            var items = Candidates(collection.ItemDefinitionsByToken, typeAt(KVTypeToken.PathFor(itemPath)));
             return items.Any(item => IsComputedField(item.NodeDefinition, segments, index + 2, itemPath, typeAt));
         }
 
         if (node.FindNestedNode(segment) is { } nested)
         {
-            var types = Candidates(nested.TypeDefinitionsByToken, typeAt(KVPath.Combine(path, TypeKey)));
+            var types = Candidates(nested.TypeDefinitionsByToken, typeAt(KVTypeToken.PathFor(path)));
             return types.Any(type => IsComputedField(type.NodeDefinition, segments, index + 1, path, typeAt));
         }
 

@@ -74,7 +74,7 @@ internal sealed class ReplaceNestedTypeStep(KVTarget target, string toType, IRea
     {
         foreach (var nodePath in target.Resolve(source))
         {
-            delta[nodePath + "/$type"] = toType;
+            delta[KVTypeToken.PathFor(nodePath)] = toType;
             if (ops.Count == 0)
                 continue;
 

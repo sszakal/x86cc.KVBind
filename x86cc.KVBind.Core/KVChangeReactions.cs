@@ -127,7 +127,7 @@ internal sealed class KVChangeReactionDescriptor
         ArgumentNullException.ThrowIfNull(path);
         ArgumentNullException.ThrowIfNull(action);
 
-        var method = GetMethod(action);
+        var method = KVMethodSelector.MethodOf(action, "Change reaction");
         if (method.ReturnType != typeof(void))
         {
             throw new InvalidOperationException($"Change reaction method '{method.Name}' must return void.");
@@ -154,24 +154,6 @@ internal sealed class KVChangeReactionDescriptor
     internal void Invoke(KVNode node, string changedPath, object? oldValue, object? newValue, KVChangeKind kind)
     {
         this.invoke(node, changedPath, oldValue, newValue, kind);
-    }
-
-    private static MethodInfo GetMethod<TNode>(Expression<Func<TNode, Action<KVChangeContext<TNode>>>> action)
-        where TNode : KVNode
-    {
-        Expression body = action.Body;
-        if (body is UnaryExpression unaryExpression && unaryExpression.NodeType == ExpressionType.Convert)
-        {
-            body = unaryExpression.Operand;
-        }
-
-        if (body is MethodCallExpression methodCall
-            && methodCall.Object is ConstantExpression { Value: MethodInfo methodInfo })
-        {
-            return methodInfo;
-        }
-
-        throw new InvalidOperationException("Change reaction registration must select an instance method group, for example x => x.ResetSummary.");
     }
 }
 

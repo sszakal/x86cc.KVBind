@@ -96,7 +96,7 @@ internal static class KVDeltaComputer
             }
             else
             {
-                var typeAbsPath = KVPath.Combine(slotModel.DataPath, KVNestedNode.TypeKey);
+                var typeAbsPath = KVTypeToken.PathFor(slotModel.DataPath);
                 if (node.Model.Overlay.IsRemoved(typeAbsPath) && node.Model.Overlay.Snapshot.TryGet(typeAbsPath, out _))
                     deltas.Add(new KVChangeDelta(nestedPath, KVChangeDeltaType.Removed));
             }
@@ -112,7 +112,7 @@ internal static class KVDeltaComputer
     private static bool TryCreateNestedNodeTypeDelta(KVModel model, string nodePath, out KVChangeDelta delta)
     {
         delta = default!;
-        var typePath = KVPath.Combine(nodePath, KVNestedNode.TypeKey);
+        var typePath = KVTypeToken.PathFor(nodePath);
 
         if (model.Overlay.IsRemoved(typePath))
         {

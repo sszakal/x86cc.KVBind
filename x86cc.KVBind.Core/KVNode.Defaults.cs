@@ -1,4 +1,5 @@
 using System.Linq;
+using x86cc.KVBind.Core.Model;
 
 namespace x86cc.KVBind.Core;
 
@@ -93,7 +94,7 @@ public abstract partial class KVNode
             return;
 
         var slotModel = this.GetNestedNodeModel(nestedDef.SubSegmentPath);
-        if (!string.IsNullOrWhiteSpace(KVNestedNode.GetItemType(slotModel)))
+        if (!string.IsNullOrWhiteSpace(KVTypeToken.Read(slotModel)))
             return; // already initialized — leave it be
 
         var nested = this.InitNestedNodeToToken(nestedDef.SubSegmentPath, nestedDef.DefaultTypeToken);

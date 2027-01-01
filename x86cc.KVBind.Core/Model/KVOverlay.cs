@@ -377,7 +377,7 @@ public sealed class KVOverlay
     {
         foreach (var ancestor in KVPath.Ancestors(path))
         {
-            var typePath = KVPath.Combine(ancestor, "$type");
+            var typePath = KVTypeToken.PathFor(ancestor);
             if (!this.Snapshot.TryGet(typePath, out var before)) continue;
             if (!this.TryGet(typePath, out var now) || !KVMerge.ValueEquals(before, now)) return false;
         }

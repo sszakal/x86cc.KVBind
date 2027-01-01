@@ -110,11 +110,11 @@ public static partial class KVMigrator
 
     private static bool IsObject(KVDictionary data, string path)
     {
-        if (data.ContainsKey(path + "/$type"))
+        if (data.ContainsKey(KVTypeToken.PathFor(path)))
             return true;
 
         var slash = path.LastIndexOf('/');
-        return slash > 0 && data.ContainsKey(path[..slash] + "/$items");
+        return slash > 0 && data.ContainsKey(KVItemList.PathFor(path));
     }
 
     private static void RequireCurrentHead(KVSnapshot head, KVNodeDefinition definition)

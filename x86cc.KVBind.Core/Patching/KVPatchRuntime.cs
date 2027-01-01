@@ -249,7 +249,7 @@ internal static class KVPatchOperationRegistry
     private static bool IsBornInDraftUnder(KVOverlay overlay, string objectPath, string discardPath)
     {
         if (discardPath.Length > 0 && !KVPath.IsSameOrDescendant(objectPath, discardPath)) return false;
-        return overlay.TryGetDraftValue(KVPath.Combine(objectPath, KVNestedNode.TypeKey), out _);
+        return overlay.TryGetDraftValue(KVTypeToken.PathFor(objectPath), out _);
     }
 
     // DISCARD reverts a restricted collection's $items to the snapshot, which can add, remove or reorder
@@ -261,7 +261,7 @@ internal static class KVPatchOperationRegistry
             var definition = collection.Definition;
             if (definition.AllowedOperations is null) continue;
 
-            var itemsPath = KVPath.Combine(collection.Model.DataPath, "$items");
+            var itemsPath = KVPath.Combine(collection.Model.DataPath, KVItemList.Key);
             if (string.Equals(KVPath.ParentPath(discardPath), collection.Model.DataPath, StringComparison.Ordinal)
                 && !KVPath.LastSegment(discardPath).StartsWith('$'))
             {
@@ -346,7 +346,7 @@ internal static class KVPatchOperationRegistry
     // Collections nested in the items that would survive the discard.
     private static IEnumerable<KVCollectionNodeBase> SurvivingItemCollections(KVCollectionNodeBase collection, string discardPath)
     {
-        var itemsPath = KVPath.Combine(collection.Model.DataPath, "$items");
+        var itemsPath = KVPath.Combine(collection.Model.DataPath, KVItemList.Key);
         var snapshotIds = collection.Model.Overlay.Snapshot.TryGet(itemsPath, out var snapshotValue)
             ? new HashSet<string>(KVItemList.Read(snapshotValue), StringComparer.Ordinal)
             : [];
@@ -548,9 +548,9 @@ internal static class KVPatchOperationRegistry
         }
 
         nestedTarget.Definition.GetTypeDefinition(typeToken);
-        var oldTypeToken = KVNestedNode.GetItemType(nestedTarget.SlotModel);
+        var oldTypeToken = KVTypeToken.Read(nestedTarget.SlotModel);
         KVNode.ClearNestedNodeModelForPatch(nestedTarget.SlotModel);
-        KVNestedNode.SetItemType(nestedTarget.SlotModel, typeToken);
+        KVTypeToken.Write(nestedTarget.SlotModel, typeToken);
         nestedTarget.Owner.DetachNestedNodeForPatch(nestedTarget.Definition.SubSegmentPath);
         nestedTarget.Owner.RebindCurrentContextForPatch();
 
@@ -565,7 +565,7 @@ internal static class KVPatchOperationRegistry
     private static void ApplyDrop(KVPatchTarget target, KVPatchOperation operation, KVPatchExecutionContext context)
     {
         var nestedTarget = (KVNestedNodePatchTarget)target;
-        var oldTypeToken = KVNestedNode.GetItemType(nestedTarget.SlotModel);
+        var oldTypeToken = KVTypeToken.Read(nestedTarget.SlotModel);
         nestedTarget.SlotModel.Overlay.Remove(nestedTarget.SlotModel.DataPath);
         nestedTarget.Owner.DetachNestedNodeForPatch(nestedTarget.Definition.SubSegmentPath);
         nestedTarget.Owner.RebindCurrentContextForPatch();
@@ -718,7 +718,7 @@ internal sealed class KVPatchOperationDescriptor
         KVPatchOperationRegistry.EnsureCustomOperation(operation);
         ArgumentNullException.ThrowIfNull(methodSelector);
 
-        var method = GetMethod(methodSelector);
+        var method = KVMethodSelector.MethodOf(methodSelector, "Patch operation");
         if (method.ReturnType != typeof(void))
         {
             throw new InvalidOperationException($"Patch operation method '{method.Name}' must return void.");
@@ -749,7 +749,7 @@ internal sealed class KVPatchOperationDescriptor
     {
         KVPatchOperationRegistry.EnsureCustomOperation(operation);
         ArgumentNullException.ThrowIfNull(methodSelector);
-        _ = GetMethod(methodSelector);
+        _ = KVMethodSelector.MethodOf(methodSelector, "Patch operation");
 
         var selector = methodSelector.Compile();
         return new KVPatchOperationDescriptor(
@@ -768,7 +768,7 @@ internal sealed class KVPatchOperationDescriptor
     {
         KVPatchOperationRegistry.EnsureCustomOperation(operation);
         ArgumentNullException.ThrowIfNull(methodSelector);
-        _ = GetMethod(methodSelector);
+        _ = KVMethodSelector.MethodOf(methodSelector, "Patch operation");
 
         var selector = methodSelector.Compile();
         return new KVPatchOperationDescriptor(
@@ -789,29 +789,12 @@ internal sealed class KVPatchOperationDescriptor
     internal static string GetMethodName(LambdaExpression methodSelector)
     {
         ArgumentNullException.ThrowIfNull(methodSelector);
-        return GetMethod(methodSelector).Name;
+        return KVMethodSelector.MethodOf(methodSelector, "Patch operation").Name;
     }
 
     internal void Invoke(KVPatchTarget target, KVPatchOperation operation, KVPatchExecutionContext context)
     {
         this.invoke(target, operation, context);
-    }
-
-    private static MethodInfo GetMethod(LambdaExpression methodSelector)
-    {
-        Expression body = methodSelector.Body;
-        if (body is UnaryExpression unaryExpression && unaryExpression.NodeType == ExpressionType.Convert)
-        {
-            body = unaryExpression.Operand;
-        }
-
-        if (body is MethodCallExpression methodCall
-            && methodCall.Object is ConstantExpression { Value: MethodInfo methodInfo })
-        {
-            return methodInfo;
-        }
-
-        throw new InvalidOperationException("Patch operation registration must select an instance method group, for example x => x.GroupItems.");
     }
 
     private static object? CoerceArgument(object? value, Type argumentType, string operation, string path)

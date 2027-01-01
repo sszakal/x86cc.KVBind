@@ -88,7 +88,7 @@ public sealed class KVTarget
     }
 
     private static bool TypeMatches(string instancePath, string token, KVDictionary source)
-        => source.TryGetValue(Combine(instancePath, "$type"), out var value)
+        => source.TryGetValue(KVTypeToken.PathFor(instancePath), out var value)
            && value?.Value as string == token;
 
     // The distinct direct child segments of a prefix present in the data (e.g. the item ids of a collection),

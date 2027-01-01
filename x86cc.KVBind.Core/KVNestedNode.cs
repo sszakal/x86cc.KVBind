@@ -4,17 +4,11 @@ namespace x86cc.KVBind.Core;
 
 public abstract class KVNestedNode : KVNode
 {
-    internal const string TypeKey = "$type";
-
-    internal override string? ResetKeepKey => x86cc.KVBind.Core.Model.KVPath.Combine(this.Model.DataPath, TypeKey);
+    internal override string? ResetKeepKey => KVTypeToken.PathFor(this.Model.DataPath);
 
     public string? ItemType()
     {
         this.EnsureNotDetached();
-        return this.Model.Get<string?>(TypeKey);
+        return KVTypeToken.Read(this.Model);
     }
-
-    internal static string? GetItemType(KVModel model) => model.Get<string?>(TypeKey);
-
-    internal static void SetItemType(KVModel model, string typeToken) => model.Set(TypeKey, typeToken);
 }

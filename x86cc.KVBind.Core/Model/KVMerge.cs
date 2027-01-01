@@ -26,8 +26,6 @@ namespace x86cc.KVBind.Core.Model;
 /// </remarks>
 public static class KVMerge
 {
-    private const string TypeSegment = "$type";
-
     // What one side did to an object: a collection item, a nested node or a field group. The stored changes express
     // a deletion by a marker on the object or on one it is in, a missing $type, or an id gone from $items; only MineOf
     // and TheirsOf know them.
@@ -170,7 +168,7 @@ public static class KVMerge
 
         private void MergeObject(string path, string name, ItemLists? items)
         {
-            var typePath = KVPath.Combine(path, TypeSegment);
+            var typePath = KVTypeToken.PathFor(path);
             var isItem = items is not null && items.Knows(name);
             if (!isItem && !this.changedByTheirs.ContainsKey(typePath) && !this.TryGetMine(typePath, out _) && !this.mine.HasTombstone(path))
             {

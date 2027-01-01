@@ -10,8 +10,8 @@ internal static class KVFieldNames
 {
     private static readonly ConcurrentDictionary<string, string> Names = new(StringComparer.Ordinal)
     {
-        ["$type"] = "$type",
-        ["$items"] = "$items",
+        [KVTypeToken.Key] = KVTypeToken.Key,
+        [KVItemList.Key] = KVItemList.Key,
     };
 
     public static void Declare(string path)

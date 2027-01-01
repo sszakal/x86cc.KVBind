@@ -45,8 +45,6 @@ public abstract class KVCollectionNodeBase : KVNodeBase, IKVCollectionNode
 public class KVCollectionNode<TItem> : KVCollectionNodeBase, IEnumerable<TItem>
     where TItem : KVCollectionItemNode, new()
 {
-    private const string ItemsKey = "$items";
-
     private readonly Dictionary<string, TItem> items = new(StringComparer.Ordinal);
 
     private readonly List<string> orderedItemIds = [];
@@ -64,7 +62,7 @@ public class KVCollectionNode<TItem> : KVCollectionNodeBase, IEnumerable<TItem>
         }
     }
 
-    private string ItemsPath => KVPath.Combine(this.Model.DataPath, ItemsKey);
+    private string ItemsPath => KVPath.Combine(this.Model.DataPath, KVItemList.Key);
 
     public override void Bind(KVModel model, KVCollectionDefinition definition, KVNodeBase? parent = null)
     {
@@ -284,7 +282,7 @@ public class KVCollectionNode<TItem> : KVCollectionNodeBase, IEnumerable<TItem>
 
     private static IEnumerable<string> ResolveItemIds(KVModel model)
     {
-        var itemsPath = KVPath.Combine(model.DataPath, ItemsKey);
+        var itemsPath = KVPath.Combine(model.DataPath, KVItemList.Key);
         if (model.Overlay.TryGet(itemsPath, out var val) && val?.Value is string[] ids)
             return ids;
         return [];
@@ -315,7 +313,7 @@ public class KVCollectionNode<TItem> : KVCollectionNodeBase, IEnumerable<TItem>
         this.Model.Overlay.ReviveRemovedPath(itemDataPath);
 
         var childModel = this.Model.CreateChildModel(itemId);
-        KVCollectionItemNode.SetItemType(childModel, itemDefinition.TypeToken);
+        KVTypeToken.Write(childModel, itemDefinition.TypeToken);
 
         item.BindRuntime(childModel, itemDefinition.NodeDefinition, this);
 
@@ -334,7 +332,7 @@ public class KVCollectionNode<TItem> : KVCollectionNodeBase, IEnumerable<TItem>
 
     private KVCollectionItemDefinition ResolveItemDefinition(KVModel itemModel, string itemId)
     {
-        var itemType = KVCollectionItemNode.GetItemType(itemModel);
+        var itemType = KVTypeToken.Read(itemModel);
         if (!string.IsNullOrWhiteSpace(itemType))
         {
             return this.Definition.GetItemDefinition(itemType);
@@ -343,7 +341,7 @@ public class KVCollectionNode<TItem> : KVCollectionNodeBase, IEnumerable<TItem>
         if (this.Definition.ItemDefinitionsByType.Count == 1)
         {
             var definition = this.Definition.ItemDefinitionsByType.Values.First();
-            KVCollectionItemNode.SetItemType(itemModel, definition.TypeToken);
+            KVTypeToken.Write(itemModel, definition.TypeToken);
             return definition;
         }
 

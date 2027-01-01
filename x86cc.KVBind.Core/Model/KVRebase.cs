@@ -123,7 +123,7 @@ internal sealed class KVRebase
 
     private bool IsInReplacedObject(string path) =>
         this.draft.IsInReplaced(path)
-        || KVPath.Ancestors(path).Any(ancestor => this.draft.Changes.ContainsKey(KVPath.Combine(ancestor, "$type")) || this.draft.Changes.HasTombstone(ancestor));
+        || KVPath.Ancestors(path).Any(ancestor => this.draft.Changes.ContainsKey(KVTypeToken.PathFor(ancestor)) || this.draft.Changes.HasTombstone(ancestor));
 
     private void ApplyResolution(KVConflict conflict)
     {
