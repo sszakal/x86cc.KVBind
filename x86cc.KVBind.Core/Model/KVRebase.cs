@@ -60,11 +60,14 @@ internal sealed class KVRebase
         if (this.draft.HasUnresolvedConflicts)
             throw new InvalidOperationException("Cannot finish a rebase while conflicts are unresolved.");
 
+        // Every path the incoming commits touched has a review entry (a collection's for its membership), except what
+        // both sides removed. A $type stands for its object, which both sides added, and $items for its collection.
+        var incoming = this.Conflicts.Select(conflict => conflict.Path).Concat(this.RemovedByBoth())
+            .Select(path => KVPath.LastSegment(path).StartsWith('$') ? KVPath.ParentPath(path) : path)
+            .Distinct(StringComparer.Ordinal).ToArray();
         foreach (var conflict in this.Conflicts)
             this.ApplyResolution(conflict);
 
-        // Every path the incoming commits touched has a review entry (a collection's for its membership).
-        var incoming = this.Conflicts.Select(conflict => conflict.Path).Distinct(StringComparer.Ordinal).ToArray();
         this.draft.MoveTo(this.Target);
         DropDeletionsOfNothing(this.draft);
         this.DropUnchangedItemLists();
@@ -77,6 +80,18 @@ internal sealed class KVRebase
     {
         foreach (var path in draft.Changes.Where(change => (change.Value == KVValue.Tombstone || change.Value == KVValue.Replaced) && !draft.Snapshot.ContainsPathOrDescendant(change.Key)).Select(change => change.Key).ToList())
             draft.Changes.Remove(path);
+    }
+
+    // There is nothing to decide about these, so the review does not list them; but the computed fields that the incoming
+    // commits brought along only count what upstream removed, so they have to be recalculated here too.
+    private IEnumerable<string> RemovedByBoth()
+    {
+        var before = this.draft.Snapshot;
+        return this.draft.Changes
+            .Where(change => change.Value == KVValue.Tombstone || change.Value == KVValue.Replaced)
+            .SelectMany(change => before.Data.KeysUnder(change.Key))
+            .Where(path => !this.Target.Data.ContainsKey(path) && !this.draft.TryGet(path, out _))
+            .ToList();
     }
 
     // Entries on computed fields are recalculated, not chosen. A field is found through the $type of the

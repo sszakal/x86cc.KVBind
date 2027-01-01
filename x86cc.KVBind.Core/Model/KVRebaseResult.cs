@@ -18,7 +18,7 @@ public sealed class KVRebaseResult
 
     /// <summary>
     /// Every path the incoming commits changed: the paths of the rebase's review entries (a collection's path for
-    /// its membership and order), whatever their resolution.
+    /// its membership and order), whatever their resolution, and what the draft and the commits both removed.
     /// </summary>
     public IReadOnlyList<string> IncomingPaths { get; }
 }
