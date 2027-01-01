@@ -242,6 +242,13 @@ public sealed class KVOverlay
 
     internal void MarkAsChild() => this.Set(ChildMarkKey, KVValue.FromObject(true));
 
+    // Someone else may have detached the child: once a rebase or a migration brought that in, the values are in the
+    // child's own data, and the parent must not hide them.
+    internal void DropInheritanceIfDetached()
+    {
+        if (this.inheritance is not null && !this.IsMarkedChild) this.inheritance = null;
+    }
+
     internal void SetInheritance(KVSnapshot parentSource, IReadOnlyList<string> inheritedPrefixes)
     {
         ArgumentNullException.ThrowIfNull(parentSource);

@@ -273,6 +273,7 @@ public abstract class KVRootNode : KVNode
         if (model is not KVModelRoot)
             throw new InvalidOperationException("KVRootNode must be bound to KVModelRoot.");
 
+        model.Overlay.DropInheritanceIfDetached();
         this.Definition = definition;
         base.Bind(model, definition, parent);
     }

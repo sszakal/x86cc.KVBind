@@ -497,6 +497,33 @@ public class InheritanceTests
         own.Status.Should().Be("theirs");
     }
 
+    // The overlay was bound as a child before; what the rebase brought in must not stay hidden behind the parent.
+    [Fact]
+    public void A_draft_rebased_over_a_detach_shows_the_childs_own_values_at_once()
+    {
+        var definition = BuildDefinition();
+        var parent = ParentSnapshot();
+        var marked = KVOverlay.Create(new KVSnapshot(), "child");
+        marked.MarkAsChild();
+        var head = new KVSnapshot();
+        head.Apply(marked.ToCommit(DateTimeOffset.UnixEpoch));
+        var draft = KVRootNode.Create<Contract>(KVOverlay.Create(head.Clone(), "ann"), definition, parent);
+        draft.Status = "ann's";
+        var detached = KVRootNode.Create<Contract>(KVOverlay.Create(head.Clone(), "bob"), definition, parent);
+        detached.Detach();
+        detached.Header.Region = "bob's";
+        var commit = detached.CreateCommit(DateTimeOffset.UnixEpoch);
+        head.Apply(commit);
+
+        var overlay = draft.Model.Overlay;
+        overlay.BeginRebase(head, [commit], definition);
+        draft.Recompute(overlay.FinishRebase());
+
+        (draft.Header.Region, draft.Status).Should().Be(("bob's", "ann's"));
+        draft.Header.Region = "changed";
+        KVRootNode.Create<Contract>(overlay, definition).Header.Region.Should().Be("changed");
+    }
+
     private static KVNodeDefinition BuildDefinition()
     {
         var builder = new KVBindBuilder<Contract>();
