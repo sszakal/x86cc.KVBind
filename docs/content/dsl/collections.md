@@ -73,6 +73,7 @@ builder.Collection(x => x.Animals, animals => animals
 
 - Field patches inside the items (`SET /Animals/Snake/Name`) are unaffected.
 - A `DISCARD` that would add, remove or reorder items of a restricted collection is rejected the same way.
+- The restriction is about the collection, not about the object it is in: removing or resetting that object takes the items along. Restrict or lock the enclosing object too when that must not happen.
 - The restriction applies to **patches only**: the in-code collection API (`Create`, `RemoveById`, `MoveById`) used by application code and migrations stays available.
 
 `KVCollectionDefinition.AllowedOperations` (`null` = unrestricted) and `IsOperationAllowed(...)` let a UI hide actions that would be rejected.

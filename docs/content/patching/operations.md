@@ -33,7 +33,7 @@ A patch is **not transactional**: operations run in order, and when one throws, 
 | `MOVE` | `Move(path, toIndex)` | collection item | Reorders the item. |
 | `INIT` | `Init(path, typeToken)` | nested node | Selects the subtype and applies its defaults. |
 | `DROP` | `Drop(path)` | nested node | Clears the slot. |
-| `DISCARD` | `Discard(path)` | any path | Drops the draft's changes at and beneath the path, so it reads as the last commit again. |
+| `DISCARD` | `Discard(path)` | any path, except `$type` and `$items` | Drops the draft's changes at and beneath the path, so it reads as the last commit again. |
 | `RESET` | `Reset(path)` | item, nested node, resettable group | Replaces the node with fresh data and its defaults, in place. |
 
 Built-in names are reserved: custom operations cannot override them. Structural operations on a collection can be restricted with [`AllowOperations(...)`](/dsl/collections#restricting-structural-patch-operations), and any member can be locked with [`PatchReadOnly()`](/dsl/patch-read-only).

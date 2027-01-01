@@ -131,6 +131,9 @@ public abstract class KVRootNode : KVNode
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
         var normalized = KVPath.Normalize(path);
+        if (normalized.StartsWith('$') || normalized.Contains("/$", StringComparison.Ordinal))
+            throw new InvalidOperationException($"'{path}' cannot be discarded: $type and $items belong to their item, nested node or collection. Discard that instead.");
+
         var membership = this.Model.Overlay.DiscardPath(normalized);
         this.Bind(this.Model, this.Definition);
 
@@ -182,7 +185,7 @@ public abstract class KVRootNode : KVNode
     /// Runs the computed reactions (declared with <c>Computed(...)</c>) that watch <paramref name="path"/> or
     /// anything beneath it (default: every one), innermost nodes first, without running any <c>OnChange</c>
     /// reaction. Use it after the overlay was changed directly in a way that may have made computed fields
-    /// stale, for example after a draft migration (<c>KVMigrator.RebaseDraft</c>). The result lists the computed
+    /// stale, for example after a draft migration (<c>KVMigrator.RebaseDraftsAsync</c>). The result lists the computed
     /// fields that changed. To let every reaction recompute, side effects included, use <see cref="NotifyReplaced"/>.
     /// </summary>
     public KVPatchResult Recompute(string path = "")
