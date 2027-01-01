@@ -258,8 +258,7 @@ internal static class KVChangeReactionRuntime
 
         foreach (var nestedDefinition in node.Definition.NestedNodes)
         {
-            var nestedModel = node.GetNestedNodeModel(nestedDefinition.SubSegmentPath);
-            if (node.GetActiveNestedNode(nestedDefinition, nestedModel) is { } nestedNode)
+            if (node.GetActiveNestedNode(nestedDefinition) is { } nestedNode)
             {
                 yield return nestedNode;
             }
@@ -304,8 +303,7 @@ internal static class KVChangeReactionRuntime
 
         foreach (var nestedDefinition in node.Definition.NestedNodes)
         {
-            var nestedModel = node.GetNestedNodeModel(nestedDefinition.SubSegmentPath);
-            if (node.GetActiveNestedNode(nestedDefinition, nestedModel) is { } nestedNode)
+            if (node.GetActiveNestedNode(nestedDefinition) is { } nestedNode)
             {
                 NotifyReplaced(state, nestedNode, replacedPath);
             }

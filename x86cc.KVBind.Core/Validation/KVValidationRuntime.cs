@@ -127,8 +127,7 @@ internal static class KVValidationRuntime
     private static void ValidateNestedNode(KVNode node, KVValidationProfile profile, List<KVValidationError> errors, string currentCanonicalPath, KVNestedNodeDefinition nestedNodeDefinition)
     {
         var nestedPath = BuildPath(currentCanonicalPath, nestedNodeDefinition.SubSegmentPath);
-        var nestedModel = node.GetNestedNodeModel(nestedNodeDefinition.SubSegmentPath);
-        var activeNode = node.GetActiveNestedNode(nestedNodeDefinition, nestedModel);
+        var activeNode = node.GetActiveNestedNode(nestedNodeDefinition);
         if (activeNode is not null)
         {
             ValidateNode(activeNode, profile, errors, nestedPath);

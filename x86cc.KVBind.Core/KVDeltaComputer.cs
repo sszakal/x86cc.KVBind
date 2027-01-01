@@ -87,8 +87,7 @@ internal static class KVDeltaComputer
         {
             var nestedPath = KVPath.Combine(nodePath, nestedDef.SubSegmentPath);
             if (changed?.Reaches(nestedPath) == false) continue;
-            var slotModel = node.GetNestedNodeModel(nestedDef.SubSegmentPath);
-            var activeNode = node.GetActiveNestedNode(nestedDef, slotModel);
+            var activeNode = node.GetActiveNestedNode(nestedDef);
 
             if (activeNode is not null)
             {
@@ -96,7 +95,7 @@ internal static class KVDeltaComputer
             }
             else
             {
-                var typeAbsPath = KVTypeToken.PathFor(slotModel.DataPath);
+                var typeAbsPath = KVTypeToken.PathFor(KVPath.Combine(node.Model.DataPath, nestedDef.SubSegmentPath));
                 if (node.Model.Overlay.IsRemoved(typeAbsPath) && node.Model.Overlay.Snapshot.TryGet(typeAbsPath, out _))
                     deltas.Add(new KVChangeDelta(nestedPath, KVChangeDeltaType.Removed));
             }

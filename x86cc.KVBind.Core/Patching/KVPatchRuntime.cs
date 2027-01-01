@@ -117,7 +117,7 @@ internal static class KVPatchOperationRegistry
         {
             KVNodePatchTarget nodeTarget => nodeTarget.Node,
             KVCollectionItemPatchTarget itemTarget => itemTarget.Item,
-            KVNestedNodePatchTarget nestedTarget => nestedTarget.Owner.GetActiveNestedNode(nestedTarget.Definition, nestedTarget.SlotModel),
+            KVNestedNodePatchTarget nestedTarget => nestedTarget.Owner.GetActiveNestedNode(nestedTarget.Definition),
             _ => null
         };
     }
@@ -237,7 +237,7 @@ internal static class KVPatchOperationRegistry
                 continue;
             }
 
-            if (node.GetActiveNestedNode(nestedDefinition, nestedModel) is not { } nestedNode) continue;
+            if (node.GetActiveNestedNode(nestedDefinition) is not { } nestedNode) continue;
             if (IsBornInDraftUnder(node.Model.Overlay, nestedModel.DataPath, discardPath)) continue;
 
             foreach (var path in EnumeratePatchReadOnlyPaths(nestedNode, discardPath))
@@ -366,8 +366,7 @@ internal static class KVPatchOperationRegistry
     {
         foreach (var nestedDefinition in node.Definition.NestedNodes)
         {
-            var nestedModel = node.GetNestedNodeModel(nestedDefinition.SubSegmentPath);
-            if (node.GetActiveNestedNode(nestedDefinition, nestedModel) is not { } nestedNode) continue;
+            if (node.GetActiveNestedNode(nestedDefinition) is not { } nestedNode) continue;
 
             foreach (var collection in EnumerateCollections(nestedNode, discardPath))
                 yield return collection;
@@ -547,29 +546,13 @@ internal static class KVPatchOperationRegistry
             throw new InvalidOperationException($"INIT patch for '{operation.Path}' requires a nested node type token value.");
         }
 
-        nestedTarget.Definition.GetTypeDefinition(typeToken);
-        var oldTypeToken = KVTypeToken.Read(nestedTarget.SlotModel);
-        KVNode.ClearNestedNodeModelForPatch(nestedTarget.SlotModel);
-        KVTypeToken.Write(nestedTarget.SlotModel, typeToken);
-        nestedTarget.Owner.DetachNestedNodeForPatch(nestedTarget.Definition.SubSegmentPath);
-        nestedTarget.Owner.RebindCurrentContextForPatch();
-
-        // The slot was cleared above, so this is a newly born node: apply its declared defaults.
-        var initialized = nestedTarget.Owner.GetActiveNestedNode(nestedTarget.Definition, nestedTarget.SlotModel);
-        nestedTarget.Owner.RecordNestedNodeBirth(nestedTarget.Definition.SubSegmentPath, oldTypeToken);
-        initialized?.ApplyDefaultsRecursive();
-        if (initialized is { IsDetached: true }) return; // a reaction to a default removed or replaced it, and said so
-        nestedTarget.Owner.EmitNestedNodeChange(nestedTarget.Definition.SubSegmentPath, oldTypeToken, initialized);
+        nestedTarget.Owner.FillNestedNode(nestedTarget.Definition, nestedTarget.Definition.GetTypeDefinition(typeToken));
     }
 
     private static void ApplyDrop(KVPatchTarget target, KVPatchOperation operation, KVPatchExecutionContext context)
     {
         var nestedTarget = (KVNestedNodePatchTarget)target;
-        var oldTypeToken = KVTypeToken.Read(nestedTarget.SlotModel);
-        nestedTarget.SlotModel.Overlay.Remove(nestedTarget.SlotModel.DataPath);
-        nestedTarget.Owner.DetachNestedNodeForPatch(nestedTarget.Definition.SubSegmentPath);
-        nestedTarget.Owner.RebindCurrentContextForPatch();
-        nestedTarget.Owner.EmitNestedNodeChange(nestedTarget.Definition.SubSegmentPath, oldTypeToken, newNode: null);
+        nestedTarget.Owner.DropNestedNode(nestedTarget.Definition);
     }
 
     private static void ApplyReset(KVPatchTarget target, KVPatchOperation operation, KVPatchExecutionContext context)
@@ -588,7 +571,7 @@ internal static class KVPatchOperationRegistry
                 itemTarget.Item.Reset();
                 break;
             case KVNestedNodePatchTarget nestedTarget:
-                var nested = nestedTarget.Owner.GetActiveNestedNode(nestedTarget.Definition, nestedTarget.SlotModel)
+                var nested = nestedTarget.Owner.GetActiveNestedNode(nestedTarget.Definition)
                              ?? throw new InvalidOperationException($"Nested node '{nestedTarget.CanonicalPath}' is not initialized and cannot be reset.");
                 EnsureNoPatchReadOnly(nested);
                 nested.Reset();
@@ -668,8 +651,6 @@ internal sealed class KVNestedNodePatchTarget : KVPatchTarget
     public required KVNode Owner { get; init; }
 
     public required KVNestedNodeDefinition Definition { get; init; }
-
-    public required KVModel SlotModel { get; init; }
 }
 
 internal sealed class KVPatchExecutionContext

@@ -1,5 +1,4 @@
 using System.Linq;
-using x86cc.KVBind.Core.Model;
 
 namespace x86cc.KVBind.Core;
 
@@ -93,15 +92,8 @@ public abstract partial class KVNode
         if (string.IsNullOrEmpty(nestedDef.DefaultTypeToken))
             return;
 
-        var slotModel = this.GetNestedNodeModel(nestedDef.SubSegmentPath);
-        if (!string.IsNullOrWhiteSpace(KVTypeToken.Read(slotModel)))
-            return; // already initialized — leave it be
-
-        var nested = this.InitNestedNodeToToken(nestedDef.SubSegmentPath, nestedDef.DefaultTypeToken);
-        this.RecordNestedNodeBirth(nestedDef.SubSegmentPath, oldTypeToken: null);
-        nested.ApplyDefaultsRecursive();
-        if (nested.IsDetached) return;
-        this.EmitNestedNodeChange(nestedDef.SubSegmentPath, oldTypeToken: null, nested);
+        if (this.GetActiveNestedNode(nestedDef) is null)
+            this.FillNestedNode(nestedDef, nestedDef.GetTypeDefinition(nestedDef.DefaultTypeToken));
     }
 
     private bool IsFieldSet(string fieldKey)

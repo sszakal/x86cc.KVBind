@@ -145,19 +145,17 @@ internal static class KVPatchTargetResolver
     {
         var nestedPath = BuildPath(currentCanonicalPath, nestedNodeDefinition.SubSegmentPath);
         EnsurePatchable(nestedNodeDefinition, operation, nestedPath);
-        var nestedModel = owner.GetNestedNodeModel(nestedNodeDefinition.SubSegmentPath);
         if (segments.Length == depth + 1)
         {
             return new KVNestedNodePatchTarget
             {
                 Owner = owner,
                 Definition = nestedNodeDefinition,
-                SlotModel = nestedModel,
                 CanonicalPath = nestedPath
             };
         }
 
-        var activeNode = owner.GetActiveNestedNode(nestedNodeDefinition, nestedModel)
+        var activeNode = owner.GetActiveNestedNode(nestedNodeDefinition)
                          ?? throw new InvalidOperationException($"Nested node '{nestedPath}' is not initialized for path '{operation.Path}'.");
         return Resolve(activeNode, operation, segments, depth + 1, nestedPath);
     }

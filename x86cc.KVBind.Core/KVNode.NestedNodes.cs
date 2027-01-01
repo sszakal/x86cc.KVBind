@@ -6,49 +6,60 @@ namespace x86cc.KVBind.Core;
 
 public abstract partial class KVNode
 {
-    internal static void ClearNestedNodeModelForPatch(KVModel nestedModel) => ClearNestedNodeModel(nestedModel);
-
-    internal KVNestedNode? GetActiveNestedNode(KVNestedNodeDefinition definition, KVModel nestedModel)
+    // The node in a slot as its stored type says; null when the slot is empty.
+    internal KVNestedNode? GetActiveNestedNode(KVNestedNodeDefinition definition)
     {
-        var typeToken = KVTypeToken.Read(nestedModel);
+        var key = definition.SubSegmentPath;
+        var model = this.GetNestedNodeModel(key);
+        var typeToken = KVTypeToken.Read(model);
         if (string.IsNullOrWhiteSpace(typeToken))
         {
-            this.DetachActiveNestedNode(definition.SubSegmentPath);
+            this.DetachActiveNestedNode(key);
             return null;
         }
 
         if (this.activeNestedNodes is not null
-            && this.activeNestedNodes.TryGetValue(definition.SubSegmentPath, out var activeNode)
-            && ReferenceEquals(activeNode.Model, nestedModel)
-            && string.Equals(activeNode.TypeToken, typeToken, StringComparison.Ordinal))
+            && this.activeNestedNodes.TryGetValue(key, out var active)
+            && ReferenceEquals(active.Model, model)
+            && string.Equals(active.TypeToken, typeToken, StringComparison.Ordinal))
         {
-            return activeNode.Node;
+            return active.Node;
         }
 
-        this.DetachActiveNestedNode(definition.SubSegmentPath);
-        var typeDefinition = definition.GetTypeDefinition(typeToken);
-        var node = (KVNestedNode)Activator.CreateInstance(typeDefinition.ModelType)!;
-        node.BindRuntime(nestedModel, typeDefinition.NodeDefinition, this);
-        (this.activeNestedNodes ??= new(StringComparer.Ordinal))[definition.SubSegmentPath] = new ActiveNestedNode(node, typeToken, nestedModel);
-        return node;
+        this.DetachActiveNestedNode(key);
+        var type = definition.GetTypeDefinition(typeToken);
+        return this.Activate(key, type, CreateNode(type));
     }
 
-    // Initializes a nested-node slot to a subtype by token (used by ApplyDefaults). Mirrors SetNestedNode
-    // but resolves the type from the token rather than an instance.
-    internal KVNestedNode InitNestedNodeToToken(string nestedNodeKey, string token)
+    // The one way a nested node is born: assigned in code, as a default, and by INIT. What the slot held is gone.
+    internal void FillNestedNode(KVNestedNodeDefinition definition, KVNestedNodeTypeDefinition type, KVNestedNode? node = null)
     {
-        this.EnsureBound();
-        var definition = this.GetNestedNodeDefinition(nestedNodeKey);
-        var nestedModel = this.GetNestedNodeModel(nestedNodeKey);
-        this.DetachActiveNestedNode(nestedNodeKey);
-        nestedModel.Overlay.ReviveRemovedPath(nestedModel.DataPath); // dropped before in this draft
+        var key = definition.SubSegmentPath;
+        var model = this.GetNestedNodeModel(key);
+        var oldTypeToken = KVTypeToken.Read(model);
 
-        var typeDefinition = definition.GetTypeDefinition(token);
-        var node = (KVNestedNode)Activator.CreateInstance(typeDefinition.ModelType)!;
-        KVTypeToken.Write(nestedModel, typeDefinition.TypeToken);
-        node.BindRuntime(nestedModel, typeDefinition.NodeDefinition, this);
-        (this.activeNestedNodes ??= new(StringComparer.Ordinal))[nestedNodeKey] = new ActiveNestedNode(node, typeDefinition.TypeToken, nestedModel);
-        return node;
+        // The store first: it rejects a change to an inherited node, which must then stay as it is.
+        model.Overlay.ResetSubtree(model.DataPath);
+        this.DetachActiveNestedNode(key);
+        KVTypeToken.Write(model, type.TypeToken);
+        node = this.Activate(key, type, node ?? CreateNode(type));
+
+        this.RecordNestedNodeBirth(key, oldTypeToken);
+        node.ApplyDefaultsRecursive();
+        if (node.IsDetached) return; // a reaction to a default removed or replaced it, and said so
+        this.EmitNestedNodeChange(key, oldTypeToken, node);
+    }
+
+    // The one way a nested node is dropped, in code and by DROP.
+    internal void DropNestedNode(KVNestedNodeDefinition definition)
+    {
+        var key = definition.SubSegmentPath;
+        var model = this.GetNestedNodeModel(key);
+        var oldTypeToken = KVTypeToken.Read(model);
+
+        model.Overlay.Remove(model.DataPath);
+        this.DetachActiveNestedNode(key);
+        this.EmitNestedNodeChange(key, oldTypeToken, newNode: null);
     }
 
     internal KVModel GetNestedNodeModel(string nestedNodeKey)
@@ -58,90 +69,46 @@ public abstract partial class KVNode
             : throw new InvalidOperationException($"Nested node slot '{nestedNodeKey}' is not initialized. Ensure the node is fully bound.");
     }
 
-    internal void DetachNestedNodeForPatch(string nestedNodeKey) => this.DetachActiveNestedNode(nestedNodeKey);
-
     protected TBase? GetNestedNode<TBase>(string nestedNodeKey)
         where TBase : KVNestedNode
     {
         this.EnsureBound();
-        ArgumentException.ThrowIfNullOrWhiteSpace(nestedNodeKey);
-
-        var definition = this.GetNestedNodeDefinition(nestedNodeKey);
-        var nestedModel = this.GetNestedNodeModel(nestedNodeKey);
-        var typeToken = KVTypeToken.Read(nestedModel);
-        if (string.IsNullOrWhiteSpace(typeToken))
-        {
-            this.DetachActiveNestedNode(nestedNodeKey);
-            return null;
-        }
-
-        if (this.activeNestedNodes is not null
-            && this.activeNestedNodes.TryGetValue(nestedNodeKey, out var activeNode)
-            && ReferenceEquals(activeNode.Model, nestedModel)
-            && string.Equals(activeNode.TypeToken, typeToken, StringComparison.Ordinal))
-        {
-            return (TBase)activeNode.Node;
-        }
-
-        this.DetachActiveNestedNode(nestedNodeKey);
-        var typeDefinition = definition.GetTypeDefinition(typeToken);
-        var node = (KVNestedNode)Activator.CreateInstance(typeDefinition.ModelType)!;
-        node.BindRuntime(nestedModel, typeDefinition.NodeDefinition, this);
-        (this.activeNestedNodes ??= new(StringComparer.Ordinal))[nestedNodeKey] = new ActiveNestedNode(node, typeToken, nestedModel);
-        return (TBase)node;
+        return (TBase?)this.GetActiveNestedNode(this.GetNestedNodeDefinition(nestedNodeKey));
     }
 
     protected void SetNestedNode<TBase>(string nestedNodeKey, TBase? value)
         where TBase : KVNestedNode
     {
         this.EnsureBound();
-        ArgumentException.ThrowIfNullOrWhiteSpace(nestedNodeKey);
-
         var definition = this.GetNestedNodeDefinition(nestedNodeKey);
-        var nestedModel = this.GetNestedNodeModel(nestedNodeKey);
-        var typeDefinition = value is null ? null : definition.GetTypeDefinition(value.GetType());
-
-        // Before anything is cleared: the node already in this slot stays as it is, and one that is in use
-        // somewhere else is rejected.
-        if (value is not null)
+        if (value is null)
         {
-            if (ReferenceEquals(value, this.GetNestedNode<TBase>(nestedNodeKey))) return;
-            if (value is { IsDetached: false, IsBound: true }) throw BoundElsewhereException(value.GetType());
-        }
-
-        var oldTypeToken = KVTypeToken.Read(nestedModel);
-
-        // The store first: it rejects a change to an inherited node, which must then stay as it is.
-        if (value is null || typeDefinition is null)
-        {
-            nestedModel.Overlay.Remove(nestedModel.DataPath);
-            this.DetachActiveNestedNode(nestedNodeKey);
-            this.EmitNestedNodeChange(nestedNodeKey, oldTypeToken, newNode: null);
+            this.DropNestedNode(definition);
             return;
         }
 
-        ClearNestedNodeModel(nestedModel);
-        this.DetachActiveNestedNode(nestedNodeKey);
-        KVTypeToken.Write(nestedModel, typeDefinition.TypeToken);
-        value.BindRuntime(nestedModel, typeDefinition.NodeDefinition, this);
-        (this.activeNestedNodes ??= new(StringComparer.Ordinal))[nestedNodeKey] = new ActiveNestedNode(value, typeDefinition.TypeToken, nestedModel);
+        // Before anything is cleared: the node already in this slot stays as it is, and one that is in use
+        // somewhere else is rejected.
+        var type = definition.GetTypeDefinition(value.GetType());
+        if (ReferenceEquals(value, this.GetActiveNestedNode(definition))) return;
+        if (value is { IsDetached: false, IsBound: true }) throw BoundElsewhereException(value.GetType());
 
-        // The slot was cleared above, so this is a newly born node: apply its declared defaults, as INIT does.
-        this.RecordNestedNodeBirth(nestedNodeKey, oldTypeToken);
-        value.ApplyDefaultsRecursive();
-        if (value.IsDetached) return; // a reaction to a default removed or replaced it, and said so
-        this.EmitNestedNodeChange(nestedNodeKey, oldTypeToken, value);
+        this.FillNestedNode(definition, type, value);
     }
 
-    private static void ClearNestedNodeModel(KVModel nestedModel)
+    private static KVNestedNode CreateNode(KVNestedNodeTypeDefinition type) => (KVNestedNode)Activator.CreateInstance(type.ModelType)!;
+
+    private KVNestedNode Activate(string key, KVNestedNodeTypeDefinition type, KVNestedNode node)
     {
-        // Everything stored under the slot except its $type discriminator.
-        var prefix = nestedModel.DataPath;
-        nestedModel.Overlay.ResetSubtree(prefix, keepKey: KVTypeToken.PathFor(prefix));
+        var model = this.GetNestedNodeModel(key);
+        node.BindRuntime(model, type.NodeDefinition, this);
+        (this.activeNestedNodes ??= new(StringComparer.Ordinal))[key] = new ActiveNestedNode(node, type.TypeToken, model);
+        return node;
     }
 
     private KVNestedNodeDefinition GetNestedNodeDefinition(string nestedNodeKey)
     {
+        ArgumentException.ThrowIfNullOrWhiteSpace(nestedNodeKey);
         return this.Definition.FindNestedNode(nestedNodeKey)
                ?? throw new InvalidOperationException($"Nested node '{nestedNodeKey}' is not declared under '{this.Definition.SubSegmentPath}'.");
     }
