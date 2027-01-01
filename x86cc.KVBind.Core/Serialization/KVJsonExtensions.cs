@@ -98,7 +98,7 @@ public static class KVJsonExtensions
                 {
                     if (typeof(KVFieldGroupNode).IsAssignableFrom(property.PropertyType)) Visit(property.PropertyType);
                 }
-                else if (property.SetMethod is { IsPublic: true })
+                else if (property.SetMethod is not null)
                 {
                     unsaved.Add($"{type.Name}.{property.Name}");
                 }

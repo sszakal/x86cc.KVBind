@@ -551,7 +551,7 @@ public sealed class StateSerializationTests
         var definition = builder.Build();
 
         ((Action)(() => new JsonSerializerOptions().AddKVState<CarelessState>(definition)))
-            .Should().Throw<InvalidOperationException>().WithMessage("*CarelessState.Notes, CarelessLine.Remark*");
+            .Should().Throw<InvalidOperationException>().WithMessage("*CarelessState.Notes, CarelessState.Secret, CarelessLine.Remark*");
     }
 
     [Fact]

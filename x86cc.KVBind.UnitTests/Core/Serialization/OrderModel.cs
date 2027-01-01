@@ -92,6 +92,8 @@ public partial class CarelessState : KVRootNode
 {
     public string? Notes { get; set; }
 
+    public string? Secret { get; private set; }
+
     [KVBind("Lines")]
     public KVCollectionNode<CarelessLine> Lines { get; } = new();
 }
