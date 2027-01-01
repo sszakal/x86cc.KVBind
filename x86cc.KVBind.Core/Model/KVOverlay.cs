@@ -461,9 +461,13 @@ public sealed class KVOverlay
             return null;
         }
 
-        this.ShowThrough(normalized, this.Snapshot);
+        // What the snapshot has there belongs to an object that is gone, or has another type now: there is nothing to
+        // bring back, only the draft's own changes to drop.
+        var belongsToAnother = this.IsInReplaced(normalized) && !this.IsInTheSameObjects(normalized);
+        if (belongsToAnother) this.Changes.RemoveUnder(normalized);
+        else this.ShowThrough(normalized, this.Snapshot);
 
-        return this.RevertItemMembership(normalized);
+        return this.RevertItemMembership(normalized, belongsToAnother);
     }
 
     // True when the path equals or sits under an inherited root member.
@@ -488,6 +492,19 @@ public sealed class KVOverlay
 
         for (var slash = path.IndexOf('/'); slash >= 0; slash = path.IndexOf('/', slash + 1))
             this.ReviveRemovedPath(path[..slash]);
+    }
+
+    // Whether every item and nested node the path lies in still is what it was in the snapshot.
+    private bool IsInTheSameObjects(string path)
+    {
+        for (var slash = path.IndexOf('/'); slash >= 0; slash = path.IndexOf('/', slash + 1))
+        {
+            var typePath = KVPath.Combine(path[..slash], "$type");
+            if (!this.Snapshot.TryGet(typePath, out var before)) continue;
+            if (!this.TryGet(typePath, out var now) || !KVMerge.ValueEquals(before, now)) return false;
+        }
+
+        return true;
     }
 
     private bool IsInReplaced(string path) => this.Changes.CoverOf(path) == KVDictionary.Cover.Replaced;
@@ -680,8 +697,8 @@ public sealed class KVOverlay
 
     // When the path is a collection item (its parent holds an $items list naming it, in the draft or the
     // snapshot), brings the item's membership back to the snapshot's, leaving the rest of the list as the
-    // draft has it.
-    private KVChangeKind? RevertItemMembership(string itemPath)
+    // draft has it. A list in an object that isNew has nothing to do with the snapshot's.
+    private KVChangeKind? RevertItemMembership(string itemPath, bool isNew)
     {
         var slash = itemPath.LastIndexOf('/');
         if (slash <= 0)
@@ -703,7 +720,7 @@ public sealed class KVOverlay
         }
 
         var current = KVMerge.ExtractItemIds(draftItems);
-        var committed = this.Snapshot.TryGet(itemsPath, out var snapshotItems) ? KVMerge.ExtractItemIds(snapshotItems) : [];
+        var committed = !isNew && this.Snapshot.TryGet(itemsPath, out var snapshotItems) ? KVMerge.ExtractItemIds(snapshotItems) : [];
         var isCurrent = current.Contains(itemId, StringComparer.Ordinal);
         var isCommitted = committed.Contains(itemId, StringComparer.Ordinal);
 

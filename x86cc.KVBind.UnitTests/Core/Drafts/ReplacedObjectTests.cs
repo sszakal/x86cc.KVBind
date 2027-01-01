@@ -141,6 +141,56 @@ public sealed class ReplacedObjectTests
         root.Model.Overlay.Changes.Should().BeEmpty();
     }
 
+    // The box the thing was in is not there any more, so there is no place to bring it back to.
+    [Theory]
+    [InlineData("Items/x/Detail/Things/t")]
+    [InlineData("Items/x/Detail/Things/t/Text")]
+    public void DiscardingSomethingInAnObjectThatIsGone_StoresNothing(string path)
+    {
+        var root = Open(Committed());
+        root.Items.GetById("x")!.Reset();
+
+        root.Discard(path);
+
+        InlineSnapshot.Validate(KVText.Of(root.Model.Overlay.Changes), """
+            Items/x: (replaced)
+            Items/x/$type: "A"
+            """);
+    }
+
+    [Fact]
+    public void DiscardingSomethingInAnObjectOfAnotherType_BringsNothingOfTheOldTypeBack()
+    {
+        var root = Open(Committed());
+        root.Items.RemoveById("x");
+        root.Items.Create<GraphB>("x").Name = "again";
+
+        root.Discard("Items/x/Detail");
+        root.Discard("Items/x/Name");
+
+        InlineSnapshot.Validate(KVText.Of(root.Model.Overlay.Changes), """
+            Items/$items: ["x"]
+            Items/x: (replaced)
+            Items/x/$type: "B"
+            """);
+    }
+
+    // The draft's box is another one than the committed: an item of it is an added one, whatever its id.
+    [Fact]
+    public void DiscardingAnItemInAReplacedNode_KeepsTheListAndTheItemsTogether()
+    {
+        var root = Open(Committed());
+        var x = root.Items.Get<GraphA>("x")!;
+        x.SetDetail(new GraphBox());
+        ((GraphBox)x.Detail!).Things.Create("n").Text = "new";
+
+        root.Discard("Items/x/Detail/Things/n");
+        root.Discard("Items/x/Detail/Things/t");
+
+        var things = ((GraphBox)Reopen(root.Model.Overlay).Items.Get<GraphA>("x")!.Detail!).Things;
+        things.Select(thing => $"{thing.ItemId()} {thing.Text}").Should().Equal("t one");
+    }
+
     // The draft emptied the box; upstream edited a thing in it. Taking upstream's side brings back that thing only,
     // in the box's list too.
     [Fact]
