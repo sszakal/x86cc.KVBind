@@ -4,6 +4,10 @@ using System.Linq;
 
 namespace x86cc.KVBind.Core.Model;
 
+/// <summary>
+/// A draft: one user's changes on top of a snapshot, which they leave untouched. Reads as if the changes were applied,
+/// and becomes a commit with <see cref="ToCommit"/>.
+/// </summary>
 public sealed class KVOverlay
 {
     // A reserved root key persisting "this aggregate is a child of a parent" (value true). Its presence in
@@ -33,17 +37,13 @@ public sealed class KVOverlay
     {
         get;
         set => field = !string.IsNullOrWhiteSpace(value) ? value : throw new ArgumentException("Overlay user cannot be empty.", nameof(value));
-    }
-
-= null!;
+    } = null!;
 
     public KVSnapshot Snapshot { get; private set; }
 
     // Single dictionary: regular KVValue = change, KVValue.Tombstone = deleted path (and its descendants),
     // KVValue.Replaced = an object that is exactly what the changes hold beneath it, nothing of the snapshot's.
     public KVDictionary Changes { get; set; } = new();
-
-    public bool HasInheritance => this.inheritance is not null;
 
     // Effective presence of the child mark (Changes over Snapshot): true for a freshly-marked child (staged)
     // and a loaded child (committed); false once detached (tombstoned). Checked before inheritance is set.
@@ -64,6 +64,8 @@ public sealed class KVOverlay
 
     public bool HasChanges => this.Changes.Count > 0;
 
+    internal bool HasInheritance => this.inheritance is not null;
+
     internal KVSnapshot? InheritedSource => this.inheritance?.Source;
 
     // Opened as a draft document (see KVStateExtensions.OpenDraft): stored with its changes.
@@ -76,15 +78,6 @@ public sealed class KVOverlay
     /// things as the base has them are left out, so commits that undo each other give an empty one.
     /// </summary>
     public static KVOverlay FromCommits(KVSnapshot baseSnapshot, IEnumerable<KVCommit> commits) => KVCommitFold.Fold(baseSnapshot, commits);
-
-    public void MarkAsChild() => this.Set(ChildMarkKey, KVValue.FromObject(true));
-
-    public void SetInheritance(KVSnapshot parentSource, IReadOnlyList<string> inheritedPrefixes)
-    {
-        ArgumentNullException.ThrowIfNull(parentSource);
-        ArgumentNullException.ThrowIfNull(inheritedPrefixes);
-        this.inheritance = new KVInheritance(parentSource, inheritedPrefixes);
-    }
 
     /// <summary>
     /// Severs the parent link: copies every inherited value from the parent into this overlay's draft
@@ -110,9 +103,6 @@ public sealed class KVOverlay
 
     public bool TryGet(string path, out KVValue? value) => this.TryGet(path.AsSpan(), out value);
 
-    // Span overload: lets callers probe an assembled path without first allocating it as a string
-    // (the field-read hot path builds the path in a stack buffer). Uses the dictionaries' Ordinal
-    // alternate lookup, so it is allocation-free.
     public bool TryGet(ReadOnlySpan<char> path, out KVValue? value)
     {
         if (this.inheritance?.Covers(path) == true) return this.inheritance.Source.TryGet(path, out value);
@@ -125,62 +115,6 @@ public sealed class KVOverlay
 
         value = null;
         return false;
-    }
-
-    public bool TryGetSnapshotValue(string path, out KVValue? value) => this.Snapshot.TryGet(path, out value);
-
-    public bool TryGetDraftValue(string path, out KVValue? value)
-    {
-        if (this.Changes.TryGetValue(path, out value) && value != KVValue.Tombstone && value != KVValue.Replaced) return true;
-        value = null;
-        return false;
-    }
-
-    // True if this exact path has a tombstone (not an ancestor).
-    public bool HasRemovedPath(string path) =>
-        this.Changes.TryGetValue(path, out var v) && v == KVValue.Tombstone;
-
-    // True if the draft deleted what the path held: the path or an ancestor has a tombstone, or an ancestor was
-    // replaced and the draft holds nothing here.
-    public bool IsRemoved(string path) => this.IsRemoved(path.AsSpan());
-
-    public bool IsRemoved(ReadOnlySpan<char> path) => this.Changes.CoverOf(path) switch
-    {
-        KVDictionary.Cover.Deleted => true,
-        KVDictionary.Cover.Replaced => !this.Changes.ContainsUnder(path.ToString()),
-        _ => false,
-    };
-
-    // Remove a direct tombstone at this path (un-delete without touching descendants).
-    public void RestorePath(string path)
-    {
-        if (this.Changes.TryGetValue(path, out var v) && v == KVValue.Tombstone)
-            this.Changes.Remove(path);
-    }
-
-    // Un-delete a tombstoned path as an empty object, so re-creating the path never resurrects old values.
-    public void ReviveRemovedPath(string path)
-    {
-        if (!this.Changes.TryGetValue(path, out var v) || v != KVValue.Tombstone) return;
-
-        this.Changes.Remove(path);
-        this.MarkReplaced(path);
-    }
-
-    // Wipes an object back to "nothing stored", keeping `keepKey` (e.g. a $type discriminator): the draft's
-    // entries under the path are dropped and what the snapshot holds there is marked as replaced. The path
-    // itself stays live, so a fresh object can be written into it in place.
-    public void ResetSubtree(string path, string? keepKey = null)
-    {
-        ArgumentException.ThrowIfNullOrWhiteSpace(path);
-        this.GuardWritable(path);
-
-        KVValue? kept = null;
-        if (keepKey is not null) this.TryGet(keepKey, out kept);
-
-        this.Changes.RemoveUnder(path);
-        this.MarkReplaced(path);
-        if (kept is not null) this.Changes[keepKey!] = kept;
     }
 
     public void Set(string path, KVValue value)
@@ -214,10 +148,6 @@ public sealed class KVOverlay
     /// draft removed comes back at its committed position, and an item it only edited keeps its place.
     /// </summary>
     public void Discard(string path) => this.DiscardPath(path);
-
-    public bool IsSnapshotBacked(string path) => this.Snapshot.ContainsPathOrDescendant(path);
-
-    public bool HasDraftState(string path) => this.Changes.ContainsUnder(path);
 
     /// <summary>
     /// Starts a rebase of this draft over the upstream <paramref name="missingCommits"/> (the commits made
@@ -308,6 +238,64 @@ public sealed class KVOverlay
             InitialMigration = this.Snapshot.InitialMigration,
             Changes = new KVDictionary(this.Changes)
         };
+    }
+
+    internal void MarkAsChild() => this.Set(ChildMarkKey, KVValue.FromObject(true));
+
+    internal void SetInheritance(KVSnapshot parentSource, IReadOnlyList<string> inheritedPrefixes)
+    {
+        ArgumentNullException.ThrowIfNull(parentSource);
+        ArgumentNullException.ThrowIfNull(inheritedPrefixes);
+        this.inheritance = new KVInheritance(parentSource, inheritedPrefixes);
+    }
+
+    internal bool TryGetDraftValue(string path, out KVValue? value)
+    {
+        if (this.Changes.TryGetValue(path, out value) && value != KVValue.Tombstone && value != KVValue.Replaced) return true;
+        value = null;
+        return false;
+    }
+
+    // True if the draft deleted what the path held: the path or an ancestor has a tombstone, or an ancestor was
+    // replaced and the draft holds nothing here.
+    internal bool IsRemoved(string path) => this.IsRemoved(path.AsSpan());
+
+    internal bool IsRemoved(ReadOnlySpan<char> path) => this.Changes.CoverOf(path) switch
+    {
+        KVDictionary.Cover.Deleted => true,
+        KVDictionary.Cover.Replaced => !this.Changes.ContainsUnder(path.ToString()),
+        _ => false,
+    };
+
+    // Remove a direct tombstone at this path (un-delete without touching descendants).
+    internal void RestorePath(string path)
+    {
+        if (this.Changes.HasTombstone(path)) this.Changes.Remove(path);
+    }
+
+    // Un-delete a tombstoned path as an empty object, so re-creating the path never resurrects old values.
+    internal void ReviveRemovedPath(string path)
+    {
+        if (!this.Changes.HasTombstone(path)) return;
+
+        this.Changes.Remove(path);
+        this.MarkReplaced(path);
+    }
+
+    // Wipes an object back to "nothing stored", keeping `keepKey` (e.g. a $type discriminator): the draft's
+    // entries under the path are dropped and what the snapshot holds there is marked as replaced. The path
+    // itself stays live, so a fresh object can be written into it in place.
+    internal void ResetSubtree(string path, string? keepKey = null)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(path);
+        this.GuardWritable(path);
+
+        KVValue? kept = null;
+        if (keepKey is not null) this.TryGet(keepKey, out kept);
+
+        this.Changes.RemoveUnder(path);
+        this.MarkReplaced(path);
+        if (kept is not null) this.Changes[keepKey!] = kept;
     }
 
     // Puts the draft on another snapshot, leaving its changes as they are.

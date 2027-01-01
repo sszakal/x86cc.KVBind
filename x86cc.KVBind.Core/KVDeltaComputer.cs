@@ -16,7 +16,7 @@ internal static class KVDeltaComputer
         }
 
         // New (draft-only) collection item.
-        if (isCollectionItem && !node.Model.Overlay.IsSnapshotBacked(node.Model.DataPath) && node.Model.Overlay.HasDraftState(node.Model.DataPath))
+        if (isCollectionItem && !node.Model.Overlay.Snapshot.ContainsPathOrDescendant(node.Model.DataPath) && node.Model.Overlay.Changes.ContainsUnder(node.Model.DataPath))
             return new KVChangeDeltaGroup([new KVChangeDelta(nodePath, KVChangeDeltaType.Added)], []);
 
         AddFieldDeltas(node, nodePath, deltas);
@@ -40,12 +40,12 @@ internal static class KVDeltaComputer
 
             if (overlay.IsRemoved(absPath))
             {
-                if (overlay.TryGetSnapshotValue(absPath, out _))
+                if (overlay.Snapshot.TryGet(absPath, out _))
                     deltas.Add(new KVChangeDelta(canonPath, KVChangeDeltaType.Removed));
             }
             else if (overlay.TryGetDraftValue(absPath, out var draftVal))
             {
-                var hasSnap = overlay.TryGetSnapshotValue(absPath, out var snapVal);
+                var hasSnap = overlay.Snapshot.TryGet(absPath, out var snapVal);
                 if (!hasSnap)
                     deltas.Add(new KVChangeDelta(canonPath, KVChangeDeltaType.Added));
                 else if (!Equals(snapVal, draftVal))
@@ -97,7 +97,7 @@ internal static class KVDeltaComputer
             else
             {
                 var typeAbsPath = KVPath.Combine(slotModel.DataPath, KVNestedNode.TypeKey);
-                if (node.Model.Overlay.IsRemoved(typeAbsPath) && node.Model.Overlay.TryGetSnapshotValue(typeAbsPath, out _))
+                if (node.Model.Overlay.IsRemoved(typeAbsPath) && node.Model.Overlay.Snapshot.TryGet(typeAbsPath, out _))
                     deltas.Add(new KVChangeDelta(nestedPath, KVChangeDeltaType.Removed));
             }
         }
@@ -116,14 +116,14 @@ internal static class KVDeltaComputer
 
         if (model.Overlay.IsRemoved(typePath))
         {
-            if (!model.Overlay.TryGetSnapshotValue(typePath, out _)) return false;
+            if (!model.Overlay.Snapshot.TryGet(typePath, out _)) return false;
             delta = new KVChangeDelta(nodePath, KVChangeDeltaType.Removed);
             return true;
         }
 
         if (!model.Overlay.TryGetDraftValue(typePath, out var overlayValue)) return false;
 
-        var hasSnapshot = model.Overlay.TryGetSnapshotValue(typePath, out var snapshotValue);
+        var hasSnapshot = model.Overlay.Snapshot.TryGet(typePath, out var snapshotValue);
         if (!hasSnapshot)
         {
             delta = new KVChangeDelta(nodePath, KVChangeDeltaType.Added);

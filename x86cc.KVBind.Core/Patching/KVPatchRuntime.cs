@@ -163,7 +163,7 @@ internal static class KVPatchOperationRegistry
             else
                 continue;
 
-            if (overlay.HasDraftState(affectedPath))
+            if (overlay.Changes.ContainsUnder(affectedPath))
                 throw KVPatchRuntime.PatchReadOnly(operation, memberPath);
         }
     }
@@ -281,7 +281,7 @@ internal static class KVPatchOperationRegistry
     {
         var definition = collection.Definition;
         var isCurrent = collection.GetActiveItemIds().Contains(itemId, StringComparer.Ordinal);
-        var isCommitted = collection.Model.Overlay.TryGetSnapshotValue(itemsPath, out var snapshotValue)
+        var isCommitted = collection.Model.Overlay.Snapshot.TryGet(itemsPath, out var snapshotValue)
                           && KVItemList.Read(snapshotValue).Contains(itemId, StringComparer.Ordinal);
 
         if (isCurrent && !isCommitted && !definition.IsOperationAllowed(KVPatchOperations.Remove))
@@ -295,7 +295,7 @@ internal static class KVPatchOperationRegistry
     {
         var definition = collection.Definition;
         var current = collection.GetActiveItemIds();
-        var snapshot = collection.Model.Overlay.TryGetSnapshotValue(itemsPath, out var snapshotValue)
+        var snapshot = collection.Model.Overlay.Snapshot.TryGet(itemsPath, out var snapshotValue)
             ? KVItemList.Read(snapshotValue)
             : [];
 
@@ -347,7 +347,7 @@ internal static class KVPatchOperationRegistry
     private static IEnumerable<KVCollectionNodeBase> SurvivingItemCollections(KVCollectionNodeBase collection, string discardPath)
     {
         var itemsPath = KVPath.Combine(collection.Model.DataPath, "$items");
-        var snapshotIds = collection.Model.Overlay.TryGetSnapshotValue(itemsPath, out var snapshotValue)
+        var snapshotIds = collection.Model.Overlay.Snapshot.TryGet(itemsPath, out var snapshotValue)
             ? new HashSet<string>(KVItemList.Read(snapshotValue), StringComparer.Ordinal)
             : [];
 

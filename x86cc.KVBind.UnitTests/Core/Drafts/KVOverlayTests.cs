@@ -14,7 +14,7 @@ public class KVOverlayTests
 
         overlay.Remove("Orders/uuid1");
 
-        overlay.HasRemovedPath("Orders/uuid1").Should().BeTrue();
+        overlay.Changes.HasTombstone("Orders/uuid1").Should().BeTrue();
         InlineSnapshot.Validate(KVText.Of(overlay.Changes), "Orders/uuid1: (deleted)");
     }
 
@@ -60,7 +60,7 @@ public class KVOverlayTests
 
         overlay.Set("key", new KVValue<string>("restored"));
 
-        overlay.HasRemovedPath("key").Should().BeFalse();
+        overlay.Changes.HasTombstone("key").Should().BeFalse();
         overlay.TryGet("key", out var val).Should().BeTrue();
         val!.Value.Should().Be("restored");
     }
@@ -87,7 +87,7 @@ public class KVOverlayTests
 
         overlay.RestorePath("key");
 
-        overlay.HasRemovedPath("key").Should().BeFalse();
+        overlay.Changes.HasTombstone("key").Should().BeFalse();
         overlay.IsRemoved("key").Should().BeFalse();
     }
 
@@ -103,13 +103,13 @@ public class KVOverlayTests
     }
 
     [Fact]
-    public void HasDraftState_ReturnsTrueWhenTombstonePresent()
+    public void ADeletion_IsFoundUnderItsPath()
     {
         var overlay = KVOverlay.Create(new KVSnapshot(), "test");
         overlay.Remove("key");
 
-        overlay.HasDraftState("key").Should().BeTrue();
-        overlay.HasDraftState("other").Should().BeFalse();
+        overlay.Changes.ContainsUnder("key").Should().BeTrue();
+        overlay.Changes.ContainsUnder("other").Should().BeFalse();
     }
 
     [Fact]

@@ -291,7 +291,7 @@ public class KVCollectionNode<TItem> : KVCollectionNodeBase, IEnumerable<TItem>
     }
 
     private string[] ReadSnapshotItemIds() =>
-        this.Model.Overlay.TryGetSnapshotValue(this.ItemsPath, out var snapVal) && snapVal?.Value is string[] ids ? ids : [];
+        this.Model.Overlay.Snapshot.TryGet(this.ItemsPath, out var snapVal) && snapVal?.Value is string[] ids ? ids : [];
 
     private void EnsureNotDetached()
     {
