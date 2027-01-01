@@ -66,7 +66,8 @@ public abstract partial class KVNode
 
         // Seeding belongs to the collection's birth, i.e. while it is still empty: a collection that
         // already holds items (an existing aggregate, or one whose seeded items were later removed and
-        // committed) is never re-seeded. Each seeded item gets its own defaults when it is created.
+        // committed) is never re-seeded. Each seeded item gets its own defaults when it is created, so they are not
+        // applied once more here: that would undo it where the configuration cleared one.
         if (collection.GetActiveItemIds().Count == 0)
         {
             collDef.DefaultSeed?.Invoke(collection);
@@ -76,9 +77,10 @@ public abstract partial class KVNode
                 var item = (KVCollectionItemNode)collection.Create(seed.ItemId, seed.ItemDefinition.TypeToken);
                 if (!item.IsDetached) seed.Configure?.Invoke(item);
             }
+
+            return;
         }
 
-        if (this.isDetached) return;
         foreach (var itemId in collection.GetActiveItemIds().ToArray())
         {
             if (this.isDetached) return;

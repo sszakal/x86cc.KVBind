@@ -64,6 +64,7 @@ public sealed class KVBindBuilder<TEntity>
         configure?.Invoke(options);
         this.EnsureInheritedAllowed(options.IsInherited, propertyName);
         KVFieldTypes.EnsureAllowed(typeof(TValue), propertyName, options.AllowedValuesDefinition is not null, options.AllowsValueObject);
+        options.EnsureDefaultIsValid(propertyName);
 
         // Inherited + default is valid: the default applies only when the aggregate is created WITHOUT a
         // parent (a master). With a parent (a child) the value is inherited and the default is skipped

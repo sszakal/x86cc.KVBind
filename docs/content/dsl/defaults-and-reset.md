@@ -21,6 +21,14 @@ Defaults are applied **once, when an object is born**, and only fill values that
 - Creating a collection item — in code or with an `ADD` patch — applies that item's defaults, including its default nested types and seeded sub-collections.
 - An `INIT` patch, or assigning a nested node in code (`Party = new PersonParty()`), applies the defaults of the newly initialized nested node before change reactions run.
 
+A value someone cleared stays cleared: loading, saving or editing something else does not bring its default back.
+
+A predefined item gets its defaults first and its configuration second, so the configuration can also take a default back, for example `Seed<Lizard>("Snake", l => l.Legs = null)`. The same holds for items a collection's `Default(...)` creates. Resetting such an item gives it the defaults of its type; the configuration does not run again.
+
+A default has to meet the field's own rules (length, pattern, bounds) and be one of its allowed values. Otherwise declaring the field throws, because every new object would be invalid.
+
+A default added to a model that already has data is for new objects only. Use a [migration](/workflows/migrations) with `Backfill` to give it to existing ones.
+
 Binding an existing aggregate with `KVRootNode.Create(...)`, editing it, merging or rebasing **never** applies defaults, so previous changes are never overwritten.
 
 ## Resetting a subgraph
@@ -47,6 +55,8 @@ A reset collection item keeps its id and its position, and the change set report
 A `RESET` is also rejected when the node contains a [patch read-only](/dsl/patch-read-only) member. In code, `Reset()` is available on any non-root node.
 
 ## Reset versus discard
+
+Before the first commit there is no committed state to go back to, so a discard takes the defaults away too: `DISCARD /Title` leaves a new aggregate without a title, not with the default one. Use `RESET` on an item, nested node or `Resettable()` group to get its defaults back.
 
 - **Reset** (`Reset()`, `RESET`) returns a node to its *defaults*.
 - **Discard** (`Discard(path)`, `DISCARD`) returns a path to its *last committed* state. On a collection item that includes its membership: an item the draft added disappears, one it removed comes back at its committed position, and one it only edited keeps its place.

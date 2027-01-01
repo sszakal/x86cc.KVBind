@@ -278,6 +278,21 @@ public class KVFieldOptionsBuilder<TValue>
         return this;
     }
 
+    // A default that breaks the rules every value of the field must meet would make each new object invalid. Checked when
+    // all options are known, as the rules may be declared after the default.
+    internal void EnsureDefaultIsValid(string fieldPath)
+    {
+        if (this.DefaultValue is null) return;
+
+        if (this.AllowedValuesDefinition?.IsAllowed(this.DefaultValue) == false)
+            throw new InvalidOperationException($"Field '{fieldPath}' declares a default that is not one of its allowed values.");
+
+        var errors = new List<KVValidationError>();
+        this.Constraints?.Evaluate(fieldPath, this.DefaultValue, errors);
+        if (errors.Count > 0)
+            throw new InvalidOperationException($"Field '{fieldPath}' declares a default that breaks its own rules: {errors[0].Message}");
+    }
+
     internal IReadOnlyList<KVCompiledValidationRule> BuildValidationRules()
     {
         if (this.validationFactories.Count == 0)
