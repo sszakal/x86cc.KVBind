@@ -4,12 +4,12 @@ using System.Reflection;
 
 namespace x86cc.KVBind.Core;
 
-public sealed class IkvCollectionValidationProfileBuilder<TModel> : IKVCollectionValidationRuleFactory
+public sealed class KVCollectionValidationProfileBuilder<TModel> : IKVCollectionValidationRuleFactory
     where TModel : KVCollectionItemNode, new()
 {
     private readonly List<KVCompiledValidationRule> rules = [];
 
-    public IkvCollectionValidationProfileBuilder<TModel> For<TProfile>(Action<KVCollectionRuleBuilder<TModel>> configure)
+    public KVCollectionValidationProfileBuilder<TModel> For<TProfile>(Action<KVCollectionRuleBuilder<TModel>> configure)
         where TProfile : KVValidationProfile
     {
         ArgumentNullException.ThrowIfNull(configure);

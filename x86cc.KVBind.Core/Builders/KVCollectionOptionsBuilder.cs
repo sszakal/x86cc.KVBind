@@ -197,11 +197,11 @@ public sealed class KVCollectionOptionsBuilder<TParent, TModel>
         return this.globalRules.AggregateSum(selector);
     }
 
-    public KVCollectionOptionsBuilder<TParent, TModel> Validation(Action<IkvCollectionValidationProfileBuilder<TModel>> configure)
+    public KVCollectionOptionsBuilder<TParent, TModel> Validation(Action<KVCollectionValidationProfileBuilder<TModel>> configure)
     {
         ArgumentNullException.ThrowIfNull(configure);
 
-        var builder = new IkvCollectionValidationProfileBuilder<TModel>();
+        var builder = new KVCollectionValidationProfileBuilder<TModel>();
         configure(builder);
         this.validationFactories.Add(builder);
         return this;
