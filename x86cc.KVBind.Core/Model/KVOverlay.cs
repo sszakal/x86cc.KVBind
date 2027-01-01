@@ -20,6 +20,8 @@ public sealed class KVOverlay
 
     private string[] inheritedPrefixes = [];
 
+    private KVRebase? rebase;
+
     // The parent link Detach() cut in this draft, for Clear() to put back.
     private (KVSnapshot Source, string[] Prefixes)? detachedFrom;
 
@@ -52,18 +54,17 @@ public sealed class KVOverlay
     // and a loaded child (committed); false once detached (tombstoned). Checked before inheritance is set.
     public bool IsMarkedChild => this.TryGet(ChildMarkKey, out _);
 
-    // ── Rebase state ──────────────────────────────────────────────────────────
-    // While a rebase is in progress the overlay holds a frozen copy of the target snapshot (V2) and the
-    // list of conflicts. The target is frozen at BeginRebase so the user resolves against a stable view
-    // even if "latest" advances again; a later advance just triggers another rebase after this one finishes.
+    // ── A rebase in progress (see KVRebase) ───────────────────────────────────────────────────────────────
 
-    public bool IsRebasing { get; private set; }
+    public bool IsRebasing => this.rebase is not null;
 
-    public KVSnapshot? RebaseTarget { get; private set; }
+    /// <summary>The snapshot the draft is being rebased onto; frozen when the rebase began, so that decisions are made on a stable view.</summary>
+    public KVSnapshot? RebaseTarget => this.rebase?.Target;
 
-    public List<KVConflict> Conflicts { get; private set; } = [];
+    /// <summary>The review list of the rebase in progress: conflicts and incoming changes.</summary>
+    public List<KVConflict> Conflicts => this.rebase?.Conflicts ?? [];
 
-    // Only real conflicts block finishing. Incoming changes carry a default (accept) and never block.
+    /// <summary>Only conflicts without a decision block finishing; incoming changes are accepted unless rejected.</summary>
     public bool HasUnresolvedConflicts => this.Conflicts.Any(c => c.RequiresResolution && !c.IsResolved);
 
     public bool HasChanges => this.Changes.Count > 0;
@@ -75,45 +76,11 @@ public sealed class KVOverlay
 
     public static KVOverlay Create(KVSnapshot snapshot, string user) => new(snapshot, user);
 
-    // ── Rebase operations ─────────────────────────────────────────────────────
-
     /// <summary>
-    /// Folds a sequence of commits into a "theirs" overlay over <paramref name="baseSnapshot"/> by replaying
-    /// each commit's changes through the overlay's own <see cref="Set"/> / <see cref="Remove"/> (so
-    /// last-write-wins and prefix-tombstone semantics fall out for free), then normalizes against the base
-    /// — dropping entries equal to the base value and tombstones for paths the base never had. The result
-    /// is the upstream change-set as another overlay sharing the same base; a full undo collapses to empty.
+    /// What a sequence of commits changed over <paramref name="baseSnapshot"/>, as one overlay on it. Changes that leave
+    /// things as the base has them are left out, so commits that undo each other give an empty one.
     /// </summary>
-    public static KVOverlay FromCommits(KVSnapshot baseSnapshot, IEnumerable<KVCommit> commits)
-    {
-        ArgumentNullException.ThrowIfNull(baseSnapshot);
-        ArgumentNullException.ThrowIfNull(commits);
-
-        var overlay = Create(baseSnapshot, "upstream");
-        foreach (var commit in commits)
-        {
-            foreach (var (path, value) in commit.Changes)
-            {
-                if (value == KVValue.Tombstone)
-                {
-                    overlay.Remove(path);
-                }
-                else if (value == KVValue.Replaced)
-                {
-                    overlay.ReviveDeletedAncestor(path);
-                    overlay.ResetSubtree(path);
-                }
-                else
-                {
-                    overlay.ReviveDeletedAncestor(path);
-                    overlay.Set(path, value);
-                }
-            }
-        }
-
-        overlay.NormalizeAgainstBase();
-        return overlay;
-    }
+    public static KVOverlay FromCommits(KVSnapshot baseSnapshot, IEnumerable<KVCommit> commits) => KVCommitFold.Fold(baseSnapshot, commits);
 
     public void MarkAsChild() => this.Set(ChildMarkKey, KVValue.FromObject(true));
 
@@ -309,34 +276,11 @@ public sealed class KVOverlay
         if (missingCommits.Count == 0)
             return KVRebaseOutcome.AlreadyCurrent;
 
-        this.DropDeletionsOfNothing();
-
-        var theirs = FromCommits(this.Snapshot, missingCommits);
-        var result = KVMerge.Merge(this.Snapshot, theirs.Changes, this.Changes);
-
-        // Pre-seed the default (accept-all) merged $items arrays so collection membership reflects both
-        // sides' additions and clean deletions. Rejecting an incoming item later edits these.
-        foreach (var (path, value) in result.MergedItemArrays)
-            this.Changes[path] = value;
-
-        this.RebaseTarget = target.Clone();
-        this.Conflicts = result.Conflicts.ToList();
-        this.IsRebasing = true;
-        if (definition is not null)
-            this.MarkComputedEntries(definition, theirs);
+        this.rebase = KVRebase.Begin(this, target, missingCommits, definition);
         return this.HasUnresolvedConflicts ? KVRebaseOutcome.HasUnresolvedConflicts : KVRebaseOutcome.CanAutomerge;
     }
 
-    public void ResolveConflict(string path, KVConflictResolution resolution)
-    {
-        if (!this.IsRebasing)
-            throw new InvalidOperationException("No rebase is in progress.");
-
-        var conflict = this.Conflicts.FirstOrDefault(c => string.Equals(c.Path, path, StringComparison.Ordinal))
-            ?? throw new InvalidOperationException($"No conflict at path '{path}'.");
-
-        conflict.Resolve(resolution);
-    }
+    public void ResolveConflict(string path, KVConflictResolution resolution) => this.RequireRebase().Resolve(path, resolution);
 
     /// <summary>
     /// Applies every conflict resolution to the draft, swaps the base to the frozen target and clears the
@@ -345,36 +289,16 @@ public sealed class KVOverlay
     /// </summary>
     public KVRebaseResult FinishRebase()
     {
-        if (!this.IsRebasing)
-            throw new InvalidOperationException("No rebase is in progress.");
-        if (this.RebaseTarget is null)
-            throw new InvalidOperationException("Rebase target is missing.");
-        if (this.HasUnresolvedConflicts)
-            throw new InvalidOperationException("Cannot finish a rebase while conflicts are unresolved.");
-
-        foreach (var conflict in this.Conflicts)
-            this.ApplyResolution(conflict);
-
-        // Every path the incoming commits touched has a review entry (a collection's for its membership).
-        var incoming = this.Conflicts.Select(conflict => conflict.Path).Distinct(StringComparer.Ordinal).ToArray();
-        this.Snapshot = this.RebaseTarget;
-        this.RebaseTarget = null;
-        this.Conflicts = [];
-        this.IsRebasing = false;
-        this.DropDeletionsOfNothing();
-        this.DropUnchangedItemLists();
-        return new KVRebaseResult(incoming);
+        var result = this.RequireRebase().Finish();
+        this.rebase = null;
+        return result;
     }
 
     /// <summary>Aborts the rebase but keeps the draft changes — the overlay stays on its original (now stale) base.</summary>
     public void CancelRebase()
     {
-        if (!this.IsRebasing)
-            throw new InvalidOperationException("No rebase is in progress.");
-
-        this.RebaseTarget = null;
-        this.Conflicts = [];
-        this.IsRebasing = false;
+        this.RequireRebase();
+        this.rebase = null;
     }
 
     /// <summary>
@@ -387,9 +311,7 @@ public sealed class KVOverlay
 
         this.Changes.Clear();
         this.Snapshot = target.Clone();
-        this.RebaseTarget = null;
-        this.Conflicts = [];
-        this.IsRebasing = false;
+        this.rebase = null;
     }
 
     /// <summary>
@@ -400,11 +322,7 @@ public sealed class KVOverlay
     {
         ArgumentNullException.ThrowIfNull(target);
         ArgumentNullException.ThrowIfNull(conflicts);
-        this.RebaseTarget = target;
-        this.Conflicts = conflicts.ToList();
-        foreach (var conflict in this.Conflicts.Where(conflict => !Enum.IsDefined(conflict.Resolution)))
-            conflict.Resolution = KVConflictResolution.Unresolved;
-        this.IsRebasing = true;
+        this.rebase = KVRebase.Restore(this, target, conflicts);
     }
 
     public KVCommit ToCommit(DateTimeOffset timestamp)
@@ -419,6 +337,9 @@ public sealed class KVOverlay
             Changes = new KVDictionary(this.Changes)
         };
     }
+
+    // Puts the draft on another snapshot, leaving its changes as they are.
+    internal void MoveTo(KVSnapshot snapshot) => this.Snapshot = snapshot;
 
     // The value of one field under a parent path (empty for a root field): the same as TryGet on the joined
     // path, which reading a property would otherwise put together only for the store to split it again.
@@ -470,6 +391,19 @@ public sealed class KVOverlay
         return this.RevertItemMembership(normalized, belongsToAnother);
     }
 
+    internal bool IsInReplaced(string path) => this.Changes.CoverOf(path) == KVDictionary.Cover.Replaced;
+
+    // Drops the draft's changes at and beneath a path, so that it reads as the source, the snapshot under the draft
+    // (or the one a rebase puts there). In a replaced object the source does not show through and is written instead.
+    internal void ShowThrough(string path, KVSnapshot source)
+    {
+        this.Changes.RemoveUnder(path);
+        if (!this.IsInReplaced(path)) return;
+
+        foreach (var key in source.Data.KeysUnder(path))
+            this.Changes[key] = source.Data[key];
+    }
+
     // True when the path equals or sits under an inherited root member.
     private bool IsInheritedPath(ReadOnlySpan<char> path)
     {
@@ -478,19 +412,12 @@ public sealed class KVOverlay
         return false;
     }
 
+    private KVRebase RequireRebase() => this.rebase ?? throw new InvalidOperationException("No rebase is in progress.");
+
     private void GuardWritable(string path)
     {
         if (this.inheritedSource is not null && this.IsInheritedPath(path))
             throw new InvalidOperationException($"Path '{path}' is inherited from the parent and is read-only.");
-    }
-
-    // An item one commit deleted and a later one added again under the same id: the deletion would go on hiding the
-    // new item, so it becomes the deletion of what the base held there.
-    private void ReviveDeletedAncestor(string path)
-    {
-        if (!this.IsRemoved(path)) return;
-
-        foreach (var ancestor in KVPath.Ancestors(path)) this.ReviveRemovedPath(ancestor);
     }
 
     // Whether every item and nested node the path lies in still is what it was in the snapshot.
@@ -506,179 +433,11 @@ public sealed class KVOverlay
         return true;
     }
 
-    private bool IsInReplaced(string path) => this.Changes.CoverOf(path) == KVDictionary.Cover.Replaced;
-
     // Marks an object the draft holds nothing in, so that nothing of the snapshot's shows there. Not needed where
     // the snapshot has nothing, nor in an object that is replaced itself.
     private void MarkReplaced(string path)
     {
         if (!this.IsInReplaced(path) && this.Snapshot.ContainsPathOrDescendant(path)) this.Changes[path] = KVValue.Replaced;
-    }
-
-    // Drops the draft's changes at and beneath a path, so that it reads as the source, the snapshot under the draft
-    // (or the one a rebase puts there). In a replaced object the source does not show through and is written instead.
-    private void ShowThrough(string path, KVSnapshot source)
-    {
-        this.Changes.RemoveUnder(path);
-        if (!this.IsInReplaced(path)) return;
-
-        foreach (var key in source.Data.KeysUnder(path))
-            this.Changes[key] = source.Data[key];
-    }
-
-    // Entries on computed fields are recalculated, not chosen. A field is found through the $type of the
-    // collection items and nested nodes on its path, as the draft or else the target holds it.
-    private void MarkComputedEntries(KVNodeDefinition definition, KVOverlay theirs)
-    {
-        string? TypeAt(string path)
-        {
-            if (this.TryGet(path, out var mine) && mine?.Value is string token)
-                return token;
-            return theirs.TryGet(path, out var upstream) && upstream?.Value is string upstreamToken ? upstreamToken : null;
-        }
-
-        foreach (var conflict in this.Conflicts)
-        {
-            if (conflict.Kind is KVConflictKind.Order or KVConflictKind.IncomingItem or KVConflictKind.Structural)
-                continue; // collections and nodes, never a field
-
-            if (!KVDefinitionPaths.IsComputedField(definition, conflict.Path, TypeAt))
-                continue;
-
-            conflict.Kind = KVConflictKind.Computed;
-            conflict.Resolution = KVConflictResolution.Theirs;
-            conflict.MergedValue = null;
-        }
-    }
-
-    // Drops change entries that don't actually differ from the base: redundant upserts (equal value) and
-    // tombstones for paths the base has nothing at or under. Makes a net-zero fold canonical (empty).
-    private void NormalizeAgainstBase()
-    {
-        // A replaced object that writes every path the base had there hides nothing.
-        foreach (var path in this.Changes.Where(change => change.Value == KVValue.Replaced).Select(change => change.Key).ToList())
-        {
-            if (this.Snapshot.Data.KeysUnder(path).All(this.Changes.ContainsKey)) this.Changes.Remove(path);
-        }
-
-        foreach (var key in this.Changes.Keys.ToList())
-        {
-            var value = this.Changes[key];
-            if (value == KVValue.Replaced || this.IsInReplaced(key)) continue; // states the whole object
-
-            if (value == KVValue.Tombstone)
-            {
-                if (!this.Snapshot.ContainsPathOrDescendant(key))
-                    this.Changes.Remove(key);
-            }
-            else
-            {
-                this.Snapshot.TryGet(key, out var baseValue);
-                if (KVMerge.ValueEquals(value, baseValue))
-                    this.Changes.Remove(key);
-            }
-        }
-    }
-
-    // Deleting something the base does not have (an item this draft added itself, or one that upstream deleted too)
-    // is no change, and in a rebase it would hide what upstream put at the same path. The same goes for replacing it.
-    private void DropDeletionsOfNothing()
-    {
-        foreach (var path in this.Changes.Where(change => (change.Value == KVValue.Tombstone || change.Value == KVValue.Replaced) && !this.Snapshot.ContainsPathOrDescendant(change.Key)).Select(change => change.Key).ToList())
-            this.Changes.Remove(path);
-    }
-
-    // The merge writes a collection's merged $items into a draft that touched the list. Where it came out as the
-    // new base's, it is no change, and the draft would look edited for nothing. In an object the draft deleted
-    // or gave a type, the list stays: there the draft states the whole object.
-    private void DropUnchangedItemLists()
-    {
-        foreach (var path in this.Changes.Keys.Where(path => path.EndsWith("/$items", StringComparison.Ordinal)).ToList())
-        {
-            if (this.Changes[path] is { } list && list != KVValue.Tombstone
-                && this.Snapshot.TryGet(path, out var baseList)
-                && KVItemList.AreSame(KVItemList.Read(list), KVItemList.Read(baseList))
-                && !this.IsInReplacedObject(path))
-            {
-                this.Changes.Remove(path);
-            }
-        }
-    }
-
-    private bool IsInReplacedObject(string path) =>
-        this.IsInReplaced(path)
-        || KVPath.Ancestors(path).Any(ancestor => this.Changes.ContainsKey(KVPath.Combine(ancestor, "$type")) || this.Changes.HasTombstone(ancestor));
-
-    private void ApplyResolution(KVConflict conflict)
-    {
-        if (conflict.Kind is KVConflictKind.Converged or KVConflictKind.Computed)
-        {
-            // Converged: the target already holds the value both sides wrote, so the draft's copy is redundant.
-            // Computed: the target's value shows through until the bound draft recalculates it.
-            this.ShowThrough(conflict.Path, this.RebaseTarget!);
-            return;
-        }
-
-        if (conflict.IsFixed)
-            return; // the merged $items is already in the draft; nothing to apply
-
-        if (conflict.IsIncoming)
-            this.ApplyIncomingResolution(conflict);
-        else
-            this.ApplyConflictResolution(conflict);
-    }
-
-    // ── Incoming (non-conflicting) changes ───────────────────────────────────
-    private void ApplyIncomingResolution(KVConflict conflict)
-    {
-        switch (conflict.Resolution)
-        {
-            case KVConflictResolution.Theirs: // accept — let the target show through after the swap.
-                this.ShowThrough(conflict.Path, this.RebaseTarget!);
-                break;
-
-            case KVConflictResolution.Ours: // reject — pin the pre-rebase (base) state as a counter-edit.
-                this.ForceBaseSubtree(conflict.Path);
-                if (conflict.Kind == KVConflictKind.IncomingItem)
-                    this.SetMembership(conflict.Path, this.IsInBase(conflict.Path));
-                break;
-
-            default:
-                throw new InvalidOperationException($"Incoming change at '{conflict.Path}' is unresolved.");
-        }
-    }
-
-    // ── Real conflicts ───────────────────────────────────────────────────────
-    private void ApplyConflictResolution(KVConflict conflict)
-    {
-        switch (conflict.Resolution)
-        {
-            case KVConflictResolution.Ours:
-                // Keep the draft as-is. The new base may lack what the draft did not edit (upstream switched or
-                // deleted the node or item) or hold what the draft does not have (it switched or deleted it), so
-                // the whole subtree is written.
-                if (conflict.Kind is KVConflictKind.Structural or KVConflictKind.DeleteEdit)
-                    this.KeepDraftSubtree(conflict.Path);
-                break;
-
-            case KVConflictResolution.Theirs:
-                // Drop the draft's change(s) under this path so the target value shows through after the swap.
-                this.ShowThrough(conflict.Path, this.RebaseTarget!);
-
-                // An item the draft had deleted is back, one that upstream deleted is gone.
-                if (conflict.Kind == KVConflictKind.DeleteEdit)
-                    this.SetMembership(conflict.Path, isMember: conflict.OursValue is null);
-                break;
-
-            case KVConflictResolution.Both:
-                // Ours + theirs: the array with both sides' added and removed elements.
-                this.Changes[conflict.Path] = conflict.MergedValue
-                    ?? throw new InvalidOperationException($"The combined value of '{conflict.Path}' is missing.");
-                break;
-
-            default:
-                throw new InvalidOperationException($"Conflict at '{conflict.Path}' is unresolved.");
-        }
     }
 
     // When the path is a collection item (its parent holds an $items list naming it, in the draft or the
@@ -706,66 +465,4 @@ public sealed class KVOverlay
         else this.Changes[listPath] = KVItemList.ToValue(current);
         return isCurrent ? KVChangeKind.Removed : KVChangeKind.Added;
     }
-
-    // Replace the whole subtree with ours, i.e. with the draft's pre-rebase view of it: the draft's own
-    // changes stay, base leaves the draft left untouched are pinned where the target differs, and any
-    // target-only leaf is tombstoned, so the other type's fields (or dropped collection items) don't bleed
-    // through once the base swaps to the target.
-    private void KeepDraftSubtree(string path) => this.PinBaseSubtree(path, keepDraft: true);
-
-    // Pins the pre-rebase (base = current Snapshot) state over a subtree as a counter-edit, so that after
-    // the base swaps to the target the effective value under <paramref name="path"/> stays at base — i.e.
-    // the incoming change is rejected. Only actual base↔target differences are written, keeping the draft clean.
-    private void ForceBaseSubtree(string path) => this.PinBaseSubtree(path, keepDraft: false);
-
-    // Writes the base over the target under a subtree: base leaves that differ from the target are pinned,
-    // target-only leaves tombstoned. Without keepDraft the draft's changes there are dropped first. With it
-    // they stay, and every leaf the draft decided is skipped: one it set, or one it deleted (itself or through
-    // a deleted or replaced ancestor, whose marker already covers it).
-    private void PinBaseSubtree(string path, bool keepDraft)
-    {
-        if (!keepDraft)
-        {
-            this.Changes.RemoveUnder(path);
-        }
-
-        var isInReplaced = this.IsInReplaced(path); // the target will not show there either
-        bool DraftDecided(string key) => keepDraft && (this.Changes.ContainsKey(key) || this.IsRemoved(key));
-
-        foreach (var key in this.Snapshot.Data.KeysUnder(path).Where(k => !DraftDecided(k)).ToList())
-        {
-            this.RebaseTarget!.Data.TryGetValue(key, out var targetValue);
-            if (isInReplaced || !KVMerge.ValueEquals(this.Snapshot.Data[key], targetValue))
-                this.Changes[key] = this.Snapshot.Data[key]; // differs from target — pin base value.
-        }
-
-        if (isInReplaced) return;
-        foreach (var key in this.RebaseTarget!.Data.KeysUnder(path).Where(k => !this.Snapshot.Data.ContainsKey(k) && !DraftDecided(k)).ToList())
-        {
-            this.Changes[key] = KVValue.Tombstone; // target-only leaf — remove it so base (absence) wins.
-        }
-    }
-
-    // Brings an item's place in its collection's list in line with a decision. The draft's list is the merged one; without
-    // it the target's shows through, or nothing does in a replaced object. Does nothing for a path that is no item.
-    private void SetMembership(string itemPath, bool isMember)
-    {
-        var listPath = KVItemList.PathFor(itemPath);
-        var itemId = KVPath.LastSegment(itemPath);
-        var targetList = this.RebaseTarget!.Data.GetValueOrDefault(listPath);
-        var isItem = KVItemList.Read(targetList).Contains(itemId, StringComparer.Ordinal)
-                     || KVItemList.Read(this.Snapshot.Data.GetValueOrDefault(listPath)).Contains(itemId, StringComparer.Ordinal);
-        if (!isItem) return;
-
-        if (!this.Changes.TryGetValue(listPath, out var list) && !this.IsInReplaced(listPath)) list = targetList;
-        var ids = KVItemList.Read(list);
-        if (ids.Contains(itemId, StringComparer.Ordinal) == isMember) return;
-
-        if (isMember) ids.Add(itemId);
-        else ids.Remove(itemId);
-        this.Changes[listPath] = KVItemList.ToValue(ids);
-    }
-
-    private bool IsInBase(string itemPath) =>
-        KVItemList.Read(this.Snapshot.Data.GetValueOrDefault(KVItemList.PathFor(itemPath))).Contains(KVPath.LastSegment(itemPath), StringComparer.Ordinal);
 }
