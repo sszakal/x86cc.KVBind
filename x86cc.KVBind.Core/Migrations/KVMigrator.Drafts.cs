@@ -242,14 +242,9 @@ public static partial class KVMigrator
                     $"The draft's base last had the migration '{draft.Snapshot.LastMigration}', which the head ('{head.LastMigration ?? "(none)"}') has not had yet.");
             }
 
-            // A rebase in progress was started in the old layout; its review list no longer applies.
-            var abandoned = false;
-            if (draft.IsRebasing && pending > 0)
-            {
-                draft.CancelRebase();
-                abandoned = true;
-            }
-
+            // A rebase in progress was started in the old layout; its review list no longer applies. It is only dropped
+            // once the draft has moved (Finish): a migration can still fail.
+            var abandoned = draft.IsRebasing && pending > 0;
             return new DraftMigrationRun(draft, head, definition, onConflict, key, abandoned);
         }
 

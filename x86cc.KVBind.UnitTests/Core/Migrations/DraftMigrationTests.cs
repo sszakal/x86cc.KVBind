@@ -15,6 +15,43 @@ public class DraftMigrationTests
 {
     private static readonly KVMigration RenameOwner = KVMigration.Define("v2", m => m.RenameSegment("Owner", "Org/Name"));
 
+    // The user's decisions are in the draft; a service that is down for a moment must not cost them.
+    [Fact]
+    public async Task WhenAMigrationFails_TheDraftsRebaseGoesOn_AndItCanBeTriedAgain()
+    {
+        var isDown = true;
+        var migration = KVMigration.Define("m1", m => m
+            .Prepare((_, _) => isDown ? throw new TimeoutException() : Task.FromResult<object?>(null))
+            .Backfill(KVTarget.Root.Seg("Added"), _ => "new"));
+        var committed = new KVSnapshot { Data = new KVDictionary { ["Title"] = "base", ["Note"] = "base" } };
+        var draft = KVOverlay.Create(committed.Clone(), "ann");
+        draft.Set("Title", new KVValue<string>("mine"));
+        draft.Set("Note", new KVValue<string>("mine"));
+        var upstream = KVOverlay.Create(committed, "bob");
+        upstream.Set("Title", new KVValue<string>("theirs"));
+        upstream.Set("Note", new KVValue<string>("theirs"));
+        var commit = upstream.ToCommit(DateTimeOffset.UtcNow);
+        var head = committed.Clone();
+        head.Apply(commit);
+        draft.BeginRebase(head, [commit]);
+        draft.ResolveConflict("Title", KVConflictResolution.Ours);
+        isDown = false;
+        MigrateNow.Snapshot(head, [migration]);
+        isDown = true;
+
+        await ((Func<Task>)(() => KVMigrator.RebaseDraftsAsync([new KVDraftMigrationSubject { Key = 1, Draft = draft, Head = head }], [migration]))).Should().ThrowAsync<TimeoutException>();
+
+        draft.IsRebasing.Should().BeTrue();
+        draft.Conflicts.Select(conflict => $"{conflict.Path} {conflict.Resolution}").Should().Equal("Note Unresolved", "Title Ours");
+        draft.ResolveConflict("Note", KVConflictResolution.Theirs);
+
+        isDown = false;
+        var result = MigrateNow.Draft(draft, head, [migration]);
+        result.AbandonedRebase.Should().BeTrue("the decisions were made in the old layout");
+        draft.IsRebasing.Should().BeFalse();
+        draft.TryGet("Added", out _).Should().BeTrue();
+    }
+
     [Fact]
     public void A_draft_on_the_pre_migration_head_lands_on_the_migrated_head_with_its_edits_in_the_new_layout()
     {
