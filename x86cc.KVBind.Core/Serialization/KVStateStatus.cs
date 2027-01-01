@@ -9,6 +9,9 @@ public enum KVStateStatus
     /// <summary>Nothing it waited for is missing any more: call <c>state.Bind()</c>.</summary>
     ReadyToBind,
 
+    /// <summary>A draft that was stored without the snapshot it is based on: attach it (<c>TryAttachBase</c>, <c>AttachBase</c>).</summary>
+    NeedsBase,
+
     /// <summary>
     /// Migrations are pending: run them with <see cref="KVDocuments.MigrateAsync"/>, or move a draft onto the migrated
     /// aggregate with <see cref="KVDocuments.MigrateDraftsAsync"/>.

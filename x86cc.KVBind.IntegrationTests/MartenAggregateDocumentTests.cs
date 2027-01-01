@@ -42,6 +42,7 @@ public sealed class MartenAggregateDocumentTests : PostgresMartenTestBase
         {
             (await session.Query<SalesOrder>().CountAsync(x => x.State.CustomerName == "Dora")).Should().Be(0);
             var draft = await session.Query<SalesOrderDraft>().Where(x => x.User == "ann" && x.State.CustomerName == "Dora").SingleAsync();
+            draft.State.TryAttachBase((await session.LoadAsync<SalesOrder>(draft.OrderId))!.State).Should().BeTrue();
             draft.State.Title = "More pumps";
             session.Store(draft);
             await session.SaveChangesAsync();
@@ -49,14 +50,8 @@ public sealed class MartenAggregateDocumentTests : PostgresMartenTestBase
 
         await using (var session = this.Store.LightweightSession())
         {
-            var draft = (await session.LoadAsync<SalesOrderDraft>(draftId))!;
-            var order = (await session.LoadAsync<SalesOrder>(draft.OrderId))!;
-            var commit = draft.State.CreateCommit(Now);
-            order.State.Apply(commit);
-            session.Store(order);
-            session.Store(new SalesOrderCommit { Id = commit.CommitId, OrderId = order.Id, Commit = commit });
-            session.Delete(draft);
-            await session.SaveChangesAsync();
+            var (draft, order) = await LoadDraftAsync(session, draftId);
+            await CommitAsync(session, order, draft);
         }
 
         await using (var session = this.Store.QuerySession())
@@ -83,6 +78,32 @@ public sealed class MartenAggregateDocumentTests : PostgresMartenTestBase
         var indexes = await session.QueryAsync<string>("select indexdef from pg_indexes where tablename = 'mt_doc_salesorder' and indexdef like '%customerName%'");
 
         indexes.Should().ContainSingle().Which.Should().Contain("'state'");
+    }
+
+    [Fact]
+    public async Task DraftsShareTheirBase_WhichTheCommitAfterTheLastOneCleansUp()
+    {
+        var id = await this.SaveOrderAsync("v1", "Bob");
+        var (ann, ben, carl) = (await this.OpenDraftAsync(id, "ann"), await this.OpenDraftAsync(id, "ben"), await this.OpenDraftAsync(id, "carl"));
+        (await this.BasesAsync(id)).Should().BeEmpty("they are all based on the order as it is");
+
+        await this.CommitDraftAsync(ann, title: "v2");
+        (await this.BasesAsync(id)).Should().Equal("v1");
+
+        // Both read the same v1, and see nothing of v2.
+        await using (var session = this.Store.LightweightSession())
+        {
+            foreach (var draftId in new[] { ben, carl })
+                (await LoadDraftAsync(session, draftId)).Draft.State.Title.Should().Be("v1");
+        }
+
+        await this.RebaseAsync(ben);
+        await this.CommitDraftAsync(ben, title: "v3");
+        (await this.BasesAsync(id)).Should().BeEquivalentTo("v1", "v2"); // carl needs v1; v2 may be needed by a draft opened at this moment
+
+        await this.RebaseAsync(carl);
+        await this.CommitDraftAsync(carl, title: "v4");
+        (await this.BasesAsync(id)).Should().Equal("v3");
     }
 
     // A lock is no data of the order, but it is in the same document: the one who saves second has to look again.
@@ -150,8 +171,74 @@ public sealed class MartenAggregateDocumentTests : PostgresMartenTestBase
 
     protected override void Configure(StoreOptions options)
     {
-        options.UseSystemTextJsonForSerialization(EnumStorage.AsString, Casing.CamelCase, json => json.AddKVState<SalesOrderState>(SalesOrderState.Schema));
+        options.UseSystemTextJsonForSerialization(EnumStorage.AsString, Casing.CamelCase, json => json.AddKVState<SalesOrderState>(SalesOrderState.Schema, draftsIncludeBase: false));
         options.Schema.For<SalesOrder>().UseOptimisticConcurrency(true).Index(x => x.State.CustomerName!);
+    }
+
+    // The base is the order while nobody else has committed, and the kept snapshot afterwards.
+    private static async Task<(SalesOrderDraft Draft, SalesOrder Order)> LoadDraftAsync(IDocumentSession session, Guid draftId)
+    {
+        var draft = (await session.LoadAsync<SalesOrderDraft>(draftId))!;
+        var order = (await session.LoadAsync<SalesOrder>(draft.OrderId))!;
+        if (!draft.State.TryAttachBase(order.State))
+            draft.State.AttachBase((await session.LoadAsync<SalesOrderBase>(draft.BaseCommitId!.Value))!.Snapshot);
+        return (draft, order);
+    }
+
+    private static async Task CommitAsync(IDocumentSession session, SalesOrder order, SalesOrderDraft draft)
+    {
+        var commit = draft.State.CreateCommit(Now);
+        var replaced = order.State.Apply(commit)!;
+        session.Store(order);
+        session.Store(new SalesOrderCommit { Id = commit.CommitId, OrderId = order.Id, Commit = commit });
+        session.Delete(draft);
+
+        // Keep what this commit replaced, and delete what no draft is based on any more.
+        session.Store(new SalesOrderBase { Id = replaced.LastCommitId!.Value, OrderId = order.Id, Snapshot = replaced });
+        var used = await session.Query<SalesOrderDraft>().Where(x => x.OrderId == order.Id && x.Id != draft.Id).Select(x => x.BaseCommitId!.Value).ToListAsync();
+        var kept = await session.Query<SalesOrderBase>().Where(x => x.OrderId == order.Id).Select(x => x.Id).ToListAsync();
+        foreach (var id in kept.Where(id => !used.Contains(id))) session.Delete<SalesOrderBase>(id);
+        await session.SaveChangesAsync();
+    }
+
+    private async Task<Guid> OpenDraftAsync(Guid orderId, string user)
+    {
+        await using var session = this.Store.LightweightSession();
+        var order = (await session.LoadAsync<SalesOrder>(orderId))!;
+        var draft = new SalesOrderDraft { Id = Guid.NewGuid(), OrderId = orderId, User = user, State = order.State.OpenDraft(user) };
+        session.Store(draft);
+        await session.SaveChangesAsync();
+        return draft.Id;
+    }
+
+    private async Task CommitDraftAsync(Guid draftId, string title)
+    {
+        await using var session = this.Store.LightweightSession();
+        var (draft, order) = await LoadDraftAsync(session, draftId);
+        draft.State.Title = title;
+        await CommitAsync(session, order, draft);
+    }
+
+    private async Task RebaseAsync(Guid draftId)
+    {
+        await using var session = this.Store.LightweightSession();
+        var (draft, order) = await LoadDraftAsync(session, draftId);
+        var commits = (await session.Query<SalesOrderCommit>().Where(x => x.OrderId == order.Id).ToListAsync()).ToDictionary(x => x.Id, x => x.Commit);
+        var missing = new Stack<KVCommit>();
+        for (var at = order.State.GetBaseCommitId(); at != draft.BaseCommitId; at = missing.Peek().PreviousCommitId) missing.Push(commits[at!.Value]);
+
+        var overlay = draft.State.GetOverlay();
+        overlay.BeginRebase(order.State.GetOverlay().Snapshot, [.. missing], SalesOrderState.Schema);
+        draft.State.Recompute(overlay.FinishRebase());
+        session.Store(draft);
+        await session.SaveChangesAsync();
+    }
+
+    private async Task<IReadOnlyList<string?>> BasesAsync(Guid orderId)
+    {
+        await using var session = this.Store.QuerySession();
+        var bases = await session.Query<SalesOrderBase>().Where(x => x.OrderId == orderId).ToListAsync();
+        return bases.Select(x => (string?)x.Snapshot.Data["Title"].Value).ToList();
     }
 
     private async Task<Guid> SaveOrderAsync(string title, string customer)
@@ -191,6 +278,18 @@ public sealed class SalesOrderDraft
     public string User { get; set; } = string.Empty;
 
     public SalesOrderState State { get; set; } = null!;
+
+    public Guid? BaseCommitId => this.State.GetBaseCommitId();
+}
+
+// The order as it was at a commit that drafts are still based on; the id is the commit's.
+public sealed class SalesOrderBase
+{
+    public Guid Id { get; set; }
+
+    public Guid OrderId { get; set; }
+
+    public KVSnapshot Snapshot { get; set; } = null!;
 }
 
 public sealed class SalesOrderCommit

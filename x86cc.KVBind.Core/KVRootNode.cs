@@ -20,6 +20,9 @@ public abstract class KVRootNode : KVNode
     // Set when the state was read from JSON: what it is bound to, at once or later (see KVStateBinder).
     internal (KVOverlay Overlay, KVNodeDefinition Definition)? Loaded { get; set; }
 
+    // A draft read from JSON, until the snapshot it is based on is attached; then it is Loaded.
+    internal (Serialization.KVStoredState Stored, KVNodeDefinition Definition)? LoadedDraft { get; set; }
+
     public static TSelf Create<TSelf>(KVModelRoot model, KVNodeDefinition definition)
         where TSelf : KVRootNode, new()
     {
@@ -255,7 +258,7 @@ public abstract class KVRootNode : KVNode
     }
 
     internal override InvalidOperationException NotBoundException() =>
-        this.Loaded is null ? base.NotBoundException() : Serialization.KVStateBinder.NotUsable(this, Serialization.KVStateBinder.StatusOf(this));
+        this.Loaded is null && this.LoadedDraft is null ? base.NotBoundException() : Serialization.KVStateBinder.NotUsable(this, Serialization.KVStateBinder.StatusOf(this));
 
     internal void AddPendingEvent(object domainEvent) => this.pendingEvents.Add(domainEvent);
 

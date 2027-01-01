@@ -176,9 +176,49 @@ order.State.Apply(commit);                      // throws when someone else comm
 // In one transaction: save the order, append the commit, delete the draft.
 ```
 
-- The state knows that it is a draft, and whose. It contains the whole base state; store [snapshots](#loading-and-saving-a-draft) instead if that is too much for your documents.
+- The state knows that it is a draft, and whose. It is stored with the whole state it is based on, unless you let drafts [share it](#drafts-of-large-aggregates).
 - Without a draft, edit `order.State` and call `order.State.Commit(timestamp)`. A document with uncommitted changes cannot be saved.
 - Use optimistic concurrency: a lock and a commit that are saved at the same moment change the same document.
+
+### Drafts of large aggregates
+
+By default a draft includes the state it is based on. That is the simplest: it can be read by itself, also when others have committed since. But every draft then has its own copy, and every save of a draft writes it again. For large aggregates, store drafts without it:
+
+```csharp
+options.AddKVState<OrderState>(definition, draftsIncludeBase: false);
+```
+
+A draft is then stored as its changes and the id of the commit they are based on, and all drafts from the same commit share one snapshot. While nobody else has committed, that is the order itself. When a commit replaces it, keep the replaced snapshot for the drafts that still need it:
+
+```csharp
+public class OrderDraft
+{
+    // ...
+    public Guid? BaseCommitId => this.State.GetBaseCommitId();      // to search by
+}
+
+public class OrderBase                              // the order as it was at one commit
+{
+    public Guid Id { get; set; }                    // that commit's id
+    public Guid OrderId { get; set; }
+    public KVSnapshot Snapshot { get; set; }
+}
+
+// Load a draft
+if (!draft.State.TryAttachBase(order.State))        // false: others have committed since
+    draft.State.AttachBase((await session.LoadAsync<OrderBase>(draft.BaseCommitId.Value)).Snapshot);
+
+// Commit
+var replaced = order.State.Apply(commit);           // null for the very first commit
+session.Store(new OrderBase { Id = replaced.LastCommitId.Value, OrderId = order.Id, Snapshot = replaced });
+// Then delete the order's other OrderBase documents whose id is the BaseCommitId of no open draft.
+```
+
+- KVBind hands out the replaced snapshot and checks that a draft gets the right one; storing and deleting it is up to you. Deleting on the next commit is enough: one snapshot that nobody uses may remain per order.
+- Keep the replaced snapshot even when you see no draft that needs it. Someone may be opening one at that moment.
+- `Commit(timestamp, out var replaced)` and the `Replaced` of `KVDocuments.MigrateAsync` give you the snapshot that a commit without a draft, or a migration, replaced.
+- A snapshot that is missing can be [rebuilt](#what-to-store) from the order's commits up to `BaseCommitId`.
+- Drafts stored with and without their base can both be read, so you can change the setting at any time. `TryAttachBase` returns true for a draft that has its base.
 
 ### When reading cannot bind the state
 
@@ -189,6 +229,7 @@ Reading a document also binds its state, unless the state has to wait for someth
 | `Bound` | | nothing |
 | `NeedsMigration`, committed state | it was stored before the newest [migration](/workflows/migrations) | `KVDocuments.MigrateAsync`, and save the commits it returns |
 | `NeedsMigration`, draft | it is based on the old layout | migrate the order, then `KVDocuments.MigrateDraftsAsync` |
+| `NeedsBase` | a draft that [shares its base](#drafts-of-large-aggregates) | `TryAttachBase`, `AttachBase` |
 | `ReadyToBind` | you migrated its snapshot yourself | `state.Bind()` |
 | `NeedsParent` | a [child](/workflows/inheritance) reads from its parent | load the parent yourself, then [`state.Bind(parent.State)`](#children) |
 | `Rebasing` | the draft was saved in the middle of a rebase | finish it on `state.GetOverlay()`, then `state.Bind().Recompute(rebase)` |

@@ -41,13 +41,15 @@ public static class KVDocuments
             foreach (var (subject, result) in subjects.Zip(results)) commits[subject] = result.Commits;
         }
 
+        var replaced = new Dictionary<KVMigrationSubject, KVSnapshot?>(ReferenceEqualityComparer.Instance);
         foreach (var (state, subject) in work.Where(entry => entry.State.GetStatus() == KVStateStatus.NeedsMigration))
         {
+            replaced[subject] = KVStateExtensions.Replaceable(state.GetOverlay().Snapshot);
             state.GetOverlay().Reset(subject.Snapshot);
             if (state.GetStatus() == KVStateStatus.ReadyToBind) KVStateBinder.BindNow(state);
         }
 
-        return documents.Zip(work, (document, entry) => new KVMigratedDocument<TDocument>(document, commits[entry.Subject])).ToList();
+        return documents.Zip(work, (document, entry) => new KVMigratedDocument<TDocument>(document, commits[entry.Subject]) { Replaced = replaced.GetValueOrDefault(entry.Subject) }).ToList();
     }
 
     /// <summary>

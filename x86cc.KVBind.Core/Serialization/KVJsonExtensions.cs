@@ -18,8 +18,16 @@ public static class KVJsonExtensions
     /// not have a setter; they are written as copies to search by, and calculated again from the state when it is read.
     /// Reading binds the state, unless it waits for something (see <see cref="KVStateExtensions.GetStatus"/>).
     /// </summary>
+    /// <param name="options">The options to extend.</param>
+    /// <param name="definition">The state's definition.</param>
+    /// <param name="draftsIncludeBase">
+    /// Whether a draft is stored with the snapshot it is based on. Then it can be read by itself. With <c>false</c> it is
+    /// stored with the id of that snapshot's commit only, so that drafts share one snapshot, which the application keeps
+    /// (see <see cref="KVStateExtensions.TryAttachBase"/>): better for large aggregates, as every save of a draft writes
+    /// all it holds. Drafts stored either way can be read.
+    /// </param>
     /// <exception cref="InvalidOperationException">A node of the state has a settable property that would not be saved.</exception>
-    public static JsonSerializerOptions AddKVState<TState>(this JsonSerializerOptions options, KVNodeDefinition definition)
+    public static JsonSerializerOptions AddKVState<TState>(this JsonSerializerOptions options, KVNodeDefinition definition, bool draftsIncludeBase = true)
         where TState : KVRootNode, new()
     {
         ArgumentNullException.ThrowIfNull(options);
@@ -28,12 +36,12 @@ public static class KVJsonExtensions
 
         options.TypeInfoResolver = (options.TypeInfoResolver ?? new DefaultJsonTypeInfoResolver()).WithAddedModifier(info =>
         {
-            if (info.Type == typeof(TState) && info.Kind == JsonTypeInfoKind.Object) Customize(info, definition);
+            if (info.Type == typeof(TState) && info.Kind == JsonTypeInfoKind.Object) Customize(info, definition, draftsIncludeBase);
         });
         return options;
     }
 
-    private static void Customize(JsonTypeInfo info, KVNodeDefinition definition)
+    private static void Customize(JsonTypeInfo info, KVNodeDefinition definition, bool draftsIncludeBase)
     {
         for (var i = info.Properties.Count - 1; i >= 0; i--)
         {
@@ -43,7 +51,7 @@ public static class KVJsonExtensions
 
         // First, so that a state that cannot be saved says so before its copies are calculated.
         var state = info.CreateJsonPropertyInfo(typeof(KVStoredState), StateProperty);
-        state.Get = root => KVStateBinder.Store((KVRootNode)root);
+        state.Get = root => KVStateBinder.Store((KVRootNode)root, draftsIncludeBase);
         state.Set = (root, stored) => KVStateBinder.Load((KVRootNode)root, (KVStoredState)stored!, definition);
         info.Properties.Insert(0, state);
     }

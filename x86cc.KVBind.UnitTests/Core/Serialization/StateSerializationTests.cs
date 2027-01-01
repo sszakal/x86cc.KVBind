@@ -13,7 +13,10 @@ public sealed class StateSerializationTests
 {
     private static readonly DateTimeOffset Now = new(2027, 1, 1, 0, 0, 0, TimeSpan.Zero);
 
+    // Drafts share their base, which takes more steps than when each includes it.
     private static readonly JsonSerializerOptions Json = Options(OrderState.Schema);
+
+    private static readonly JsonSerializerOptions JsonWithBase = new JsonSerializerOptions().AddKVState<OrderState>(OrderState.Schema);
 
     [Fact]
     public void ADocument_HoldsItsPlainData_TheCopies_AndTheState()
@@ -77,15 +80,7 @@ public sealed class StateSerializationTests
               "OrderId": "o1",
               "State": {
                 "$state": {
-                  "Snapshot": {
-                    "Data": {
-                      "Title": {"t":"s","v":"Pumps"},
-                      "Customer/Name": {"t":"s","v":"Bob"},
-                      "Lines/$items": {"t":"s[]","v":["a"]},
-                      "Lines/a/$type": {"t":"s","v":"LINE"},
-                      "Lines/a/Amount": {"t":"d?","v":12.5}
-                    }
-                  },
+                  "BaseCommitId": "(the last commit)",
                   "Changes": {
                     "Customer/Name": {"t":"s","v":"Ann\u0027s choice"},
                     "Lines/a": {"$tombstone":true},
@@ -100,6 +95,11 @@ public sealed class StateSerializationTests
             """);
 
         var read = JsonSerializer.Deserialize<OrderDraft>(json, Json)!;
+        read.State.GetStatus().Should().Be(KVStateStatus.NeedsBase);
+        read.State.GetBaseCommitId().Should().Be(order.State.GetBaseCommitId());
+        ((Action)(() => _ = read.State.Title)).Should().Throw<InvalidOperationException>().WithMessage("*Attach the snapshot*");
+        ((Action)(() => JsonSerializer.Serialize(read, Json))).Should().Throw<InvalidOperationException>();
+        read.State.TryAttachBase(order.State).Should().BeTrue();
         read.State.CustomerName.Should().Be("Ann's choice");
         InlineSnapshot.Validate(KVText.Of(read.State.GetAllChanges().Changes), """
             ~ Customer/Name
@@ -109,12 +109,47 @@ public sealed class StateSerializationTests
     }
 
     [Fact]
+    public void ADraftThatIncludesItsBase_IsReadByItself_AlsoBehindAndInTheMiddleOfARebase()
+    {
+        var order = Committed();
+        var draft = Draft(order);
+        draft.State.Title = "Mine";
+        order.State.Title = "Theirs";
+        var theirs = order.State.Commit(Now);
+
+        draft = JsonSerializer.Deserialize<OrderDraft>(JsonSerializer.Serialize(draft, JsonWithBase), JsonWithBase)!;
+        draft.State.GetStatus().Should().Be(KVStateStatus.Bound);
+        draft.State.Title.Should().Be("Mine");
+        draft.State.TryAttachBase(order.State).Should().BeTrue("it has its base, so the same code serves both kinds");
+
+        draft.State.GetOverlay().BeginRebase(order.State.GetOverlay().Snapshot, [theirs], OrderState.Schema);
+        draft = JsonSerializer.Deserialize<OrderDraft>(JsonSerializer.Serialize(draft, JsonWithBase), JsonWithBase)!;
+        draft.State.GetStatus().Should().Be(KVStateStatus.Rebasing);
+        draft.State.GetOverlay().Conflicts.Should().ContainSingle();
+    }
+
+    [Fact]
+    public void AnApplicationCanSwitch_BetweenIncludedAndSharedBases()
+    {
+        var order = Committed();
+        var draft = Draft(order);
+        draft.State.Title = "Mine";
+
+        var shared = JsonSerializer.Deserialize<OrderDraft>(JsonSerializer.Serialize(draft, Json), JsonWithBase)!;
+        shared.State.TryAttachBase(order.State).Should().BeTrue();
+        var included = JsonSerializer.Deserialize<OrderDraft>(JsonSerializer.Serialize(shared, JsonWithBase), Json)!;
+
+        included.State.Title.Should().Be("Mine");
+        JsonNode.Parse(JsonSerializer.Serialize(included, Json))!["State"]!["$state"]!["Snapshot"].Should().BeNull();
+    }
+
+    [Fact]
     public void CommittingADraft_ChangesTheStateOnly()
     {
         var order = Reload(Committed());
         var draft = Draft(order);
         draft.State.Title = "Valves";
-        draft = JsonSerializer.Deserialize<OrderDraft>(JsonSerializer.Serialize(draft, Json), Json)!;
+        draft = Reload(draft, order);
         var line = order.State.Lines.GetById("a")!;
 
         var commit = draft.State.CreateCommit(Now);
@@ -135,7 +170,7 @@ public sealed class StateSerializationTests
         draft.State.Title = "Mine";
         order.State.Title = "Theirs";
         order.State.Customer.Name = "Carl";
-        var theirs = order.State.Commit(Now);
+        var theirs = order.State.Commit(Now, out var replaced);
 
         ((Action)(() => order.State.Apply(draft.State.CreateCommit(Now)))).Should().Throw<InvalidOperationException>().WithMessage("*commit chain*");
         draft.State.GetOverlay().BeginRebase(order.State.GetOverlay().Snapshot, [theirs], OrderState.Schema);
@@ -143,6 +178,9 @@ public sealed class StateSerializationTests
         var json = JsonSerializer.Serialize(draft, Json);
         JsonNode.Parse(json)!["State"]!.AsObject().ContainsKey("CustomerName").Should().BeFalse("nothing can be calculated in the middle of a rebase");
         draft = JsonSerializer.Deserialize<OrderDraft>(json, Json)!;
+        draft.State.TryAttachBase(order.State).Should().BeFalse("the order has moved on");
+        ((Action)(() => draft.State.AttachBase(order.State.GetOverlay().Snapshot))).Should().Throw<ArgumentException>();
+        draft.State.AttachBase(replaced!);
         draft.State.GetStatus().Should().Be(KVStateStatus.Rebasing);
         ((Action)(() => draft.State.Title = "x")).Should().Throw<InvalidOperationException>().WithMessage("*being rebased*");
 
@@ -153,6 +191,27 @@ public sealed class StateSerializationTests
         order.State.Apply(draft.State.CreateCommit(Now));
         order.State.Title.Should().Be("Mine");
         order.State.CustomerName.Should().Be("Carl");
+    }
+
+    [Fact]
+    public void TheReplacedSnapshot_IsTheStateBeforeTheCommit()
+    {
+        var order = new Order { State = KVRootNode.CreateNew<OrderState>(KVOverlay.Create(OrderState.Schema.NewSnapshot(), "bob"), OrderState.Schema) };
+        order.State.Title = "one";
+        order.State.Commit(Now, out var none);
+        none.Should().BeNull("nothing can be based on an order that was not committed yet");
+        var first = order.State.GetBaseCommitId();
+        var (ann, ben) = (Draft(order), Draft(order));
+        ann.State.Title = "two";
+
+        var replaced = order.State.Apply(ann.State.CreateCommit(Now))!;
+
+        replaced.LastCommitId.Should().Be(first);
+        replaced.Data["Title"].Value.Should().Be("one");
+        ben = JsonSerializer.Deserialize<OrderDraft>(JsonSerializer.Serialize(ben, Json), Json)!;
+        ben.State.AttachBase(replaced);
+        ben.State.Title = "ben's";
+        replaced.Data["Title"].Value.Should().Be("one", "drafts share it, and none changes it");
     }
 
     [Fact]
@@ -268,13 +327,16 @@ public sealed class StateSerializationTests
     {
         var calls = new List<string>();
         var json = Options(OrderState.Build([Fetch("m1", calls)]));
-        var order = JsonSerializer.Deserialize<Order>(JsonSerializer.Serialize(Committed(), Json), json)!;
+        var stored = Committed();
+        var order = JsonSerializer.Deserialize<Order>(JsonSerializer.Serialize(stored, Json), json)!;
+        var old = JsonSerializer.Deserialize<Order>(JsonSerializer.Serialize(stored, Json), Json)!;
         var drafts = new[] { "Ann", "Ben" }.Select(name =>
         {
-            var draft = Draft(Committed());
+            var draft = Draft(old);
             draft.State.Customer.Name = name;
             return JsonSerializer.Deserialize<OrderDraft>(JsonSerializer.Serialize(draft, Json), json)!.State;
         }).ToList();
+        drafts.ForEach(draft => draft.AttachBase(old.State.GetOverlay().Snapshot));
         await ((Func<Task>)(() => KVDocuments.MigrateDraftsAsync(order, [drafts[0]]))).Should().ThrowAsync<InvalidOperationException>("the order comes first");
         await KVDocuments.MigrateAsync([order]);
 
@@ -329,16 +391,20 @@ public sealed class StateSerializationTests
         var order = JsonSerializer.Deserialize<Order>(orderJson, migrated)!;
 
         var draft = JsonSerializer.Deserialize<OrderDraft>(draftJson, migrated)!;
+        var unmigrated = order.State.GetOverlay().Snapshot.Clone();
+        draft.State.AttachBase(unmigrated);
         draft.State.GetStatus().Should().Be(KVStateStatus.NeedsMigration);
         ((Action)(() => _ = draft.State.Title)).Should().Throw<InvalidOperationException>().WithMessage("*MigrateDraft*");
 
         await ((Func<Task>)(() => KVDocuments.MigrateAsync([new Order { State = draft.State }]))).Should().ThrowAsync<InvalidOperationException>().WithMessage("*MigrateDraft*");
-        await KVDocuments.MigrateAsync([order]);
+        var migratedOrder = (await KVDocuments.MigrateAsync([order]))[0];
+        migratedOrder.Replaced!.LastCommitId.Should().Be(unmigrated.LastCommitId, "drafts that are not open now need it later");
         (await KVDocuments.MigrateDraftsAsync(order, [draft.State]))[0].Outcome.Should().Be(KVDraftMigrationOutcome.Rebased);
 
         draft.State.Title.Should().Be("Migrated");
         draft.State.CustomerName.Should().Be("Ann's choice");
         draft = JsonSerializer.Deserialize<OrderDraft>(JsonSerializer.Serialize(draft, migrated), migrated)!;
+        draft.State.TryAttachBase(order.State).Should().BeTrue("it is based on the migrated order now");
         order.State.Apply(draft.State.CreateCommit(Now));
         order.State.CustomerName.Should().Be("Ann's choice");
     }
@@ -380,6 +446,7 @@ public sealed class StateSerializationTests
         draft.State.Title = "Child's own";
 
         draft = JsonSerializer.Deserialize<OrderDraft>(JsonSerializer.Serialize(draft, json), json)!;
+        draft.State.TryAttachBase(child.State).Should().BeTrue();
         draft.State.GetStatus().Should().Be(KVStateStatus.NeedsParent);
         parent.State.Customer.Name = "Carl";
         parent.State.Commit(Now);
@@ -492,9 +559,16 @@ public sealed class StateSerializationTests
         })
         .Backfill(KVTarget.Root.Seg("Title"), view => view.Context.PreparedAs<Dictionary<object, string>>()[view.Context.Key], overwrite: true));
 
-    private static JsonSerializerOptions Options(KVNodeDefinition definition) => new JsonSerializerOptions().AddKVState<OrderState>(definition);
+    private static JsonSerializerOptions Options(KVNodeDefinition definition) => new JsonSerializerOptions().AddKVState<OrderState>(definition, draftsIncludeBase: false);
 
     private static Order Reload(Order order) => JsonSerializer.Deserialize<Order>(JsonSerializer.Serialize(order, Json), Json)!;
+
+    private static OrderDraft Reload(OrderDraft draft, Order order)
+    {
+        var read = JsonSerializer.Deserialize<OrderDraft>(JsonSerializer.Serialize(draft, Json), Json)!;
+        read.State.TryAttachBase(order.State).Should().BeTrue();
+        return read;
+    }
 
     private static OrderDraft Draft(Order order) => new()
     {
@@ -518,8 +592,11 @@ public sealed class StateSerializationTests
     private static SnapshotText Text(string json)
     {
         var node = JsonNode.Parse(json)!;
-        var snapshot = node["State"]!["$state"]!["Snapshot"]!.AsObject();
-        foreach (var name in snapshot.Select(property => property.Key).Where(name => name != "Data").ToList()) snapshot.Remove(name);
+        var state = node["State"]!["$state"]!;
+        if (state["BaseCommitId"] is not null) state["BaseCommitId"] = "(the last commit)";
+        if (state["Snapshot"]?.AsObject() is { } snapshot)
+            foreach (var name in snapshot.Select(property => property.Key).Where(name => name != "Data").ToList()) snapshot.Remove(name);
+
         var lines = new List<string>();
         Write(node, string.Empty, string.Empty, last: true);
         return new SnapshotText(string.Join('\n', lines));
