@@ -393,13 +393,15 @@ A newly created item or initialized nested node is reported after its defaults a
 
 `Reset()`, `Discard(path)` and `Clear()` (and their `RESET` / `DISCARD` patches) change data without a notification per value. Instead they raise `Replaced` once for every reaction that watches the affected path or anything beneath it, innermost nodes first, so a reaction that maintains a derived value — a line total, a grand total — runs again and recomputes from the current state. `ChangedPath` is the replaced path (empty when the reacting node itself was replaced).
 
-A rebase and migrations work on overlays and snapshots, without a bound aggregate, so they cannot run reactions. After a rebase finishes, bind the draft and call `NotifyReplaced()` before persisting it:
+A rebase and migrations work on overlays and snapshots, without a bound aggregate, so they cannot run reactions. After a rebase finishes, bind the draft and recalculate its computed fields before persisting it:
 
 ```csharp
-overlay.FinishRebase();
+var rebase = overlay.FinishRebase();
 var agreement = KVRootNode.Create<Agreement>(overlay, definition);
-agreement.NotifyReplaced();          // or NotifyReplaced("/LineItems") to limit it to a subtree
+agreement.Recompute(rebase);
 ```
+
+`Recompute` runs the reactions declared with `Computed(...)` that watch what the incoming commits changed, and nothing else. `NotifyReplaced()` runs every reaction again, `OnChange` with its side effects included; use it only when a derived value is maintained by an `OnChange` reaction.
 
 Migrations should write derived values explicitly as part of the migration.
 
