@@ -1,3 +1,4 @@
+using System.Globalization;
 using AwesomeAssertions;
 using x86cc.KVBind.Core;
 using x86cc.KVBind.Core.Model;
@@ -105,6 +106,41 @@ public class ChangedPathsTests
             "Updated Parts/a/Detail/Parts/a1/Info/Code",
             "Removed Parts/b",
             "Updated Parts/c/Detail");
+    }
+
+    // CommittedTree has the parts a, b and c, in that order.
+    [Theory]
+    [InlineData("MOVE c 0", "Reordered Parts")]
+    [InlineData("MOVE c 0, MOVE c 2", "")]
+    [InlineData("REMOVE b", "Removed Parts/b")]
+    [InlineData("ADD d, MOVE d 0", "Added Parts/d")]
+    [InlineData("REMOVE b, MOVE c 0", "Reordered Parts, Removed Parts/b")]
+    public void OnlyANewOrderOfTheItemsThatWereThere_IsReportedAsReordered(string edits, string expected)
+    {
+        var root = CommittedTree();
+        root.Parts.GetActiveItemIds().Should().Equal("a", "b", "c");
+
+        foreach (var edit in edits.Split(", ").Select(edit => edit.Split(' ')))
+        {
+            root.Patch(edit[0] switch
+            {
+                "MOVE" => KVPatchOperation.Move($"/Parts/{edit[1]}", int.Parse(edit[2], CultureInfo.InvariantCulture)),
+                "REMOVE" => KVPatchOperation.Remove($"/Parts/{edit[1]}"),
+                _ => KVPatchOperation.Add("/Parts", new KVAddPatchPayload(edit[1])),
+            });
+        }
+
+        Describe(root.GetAllChanges().Changes).Should().BeEquivalentTo(expected.Split(", ", StringSplitOptions.RemoveEmptyEntries));
+        AssertSameAsFullWalk(root, edits);
+    }
+
+    [Fact]
+    public void ANewOrderDeepInTheTree_IsReportedAtItsCollection()
+    {
+        var root = CommittedTree();
+        root.Patch(KVPatchOperation.Move("/Parts/a/Detail/Parts/a2", 0));
+
+        Describe(root.GetAllChanges().Changes).Should().Equal("Reordered Parts/a/Detail/Parts");
     }
 
     [Fact]

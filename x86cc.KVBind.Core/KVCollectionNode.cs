@@ -262,6 +262,13 @@ public class KVCollectionNode<TItem> : KVCollectionNodeBase, IEnumerable<TItem>
                 deltas.Add(new KVChangeDelta(KVPath.Combine(collectionPath, id), KVChangeDeltaType.Removed));
         }
 
+        // Of the items in both, so that adding or removing one is not a new order of the others.
+        if (!KVItemList.AreSame(snapIds, this.orderedItemIds)
+            && !KVItemList.AreSame(snapIds.Where(draftSet.Contains), this.orderedItemIds.Where(snapSet.Contains)))
+        {
+            deltas.Add(new KVChangeDelta(collectionPath, KVChangeDeltaType.Reordered));
+        }
+
         // Active items — pass isNew so new items short-circuit to Added.
         foreach (var (itemId, itemNode) in this.items)
         {

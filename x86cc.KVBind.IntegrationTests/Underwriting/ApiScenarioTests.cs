@@ -299,6 +299,24 @@ public sealed class ApiScenarioTests(SampleApiFixture fixture)
     }
 
     [Fact]
+    public async Task AReorder_IsListedInTheDraftAndInTheHistory()
+    {
+        var id = await this.CreateAsync(patches: [Add("/Locations", "a", "BUILDING"), Set("/Locations/a/Name", "A"), Add("/Locations", "b", "BUILDING"), Set("/Locations/b/Name", "B")]);
+        var draft = await this.OpenAsync(id, "alice");
+        await this.PatchAsync(id, draft, Op("MOVE", "/Locations/b", 0));
+
+        var listed = (await fixture.Service().GetDraftAsync(this.Underwriting, id, draft, default))!.Changes.Should().ContainSingle(row => row.ChangeType == "Reordered").Subject;
+        listed.Path.Should().Be("Locations");
+        listed.OldValue.Should().BeEquivalentTo(new[] { "a", "b" }, options => options.WithStrictOrdering());
+        listed.NewValue.Should().BeEquivalentTo(new[] { "b", "a" }, options => options.WithStrictOrdering());
+
+        await this.CommitAsync(id, draft, "alice");
+        var history = (await fixture.Service().ListChangeSetsAsync(this.Underwriting, id, 0, 100, default)).Items;
+        history[0].Changes.Should().ContainSingle(row => row.ChangeType == "Reordered" && row.Path == "Locations");
+        history.Skip(1).SelectMany(commit => commit.Changes).Should().NotContain(row => row.ChangeType == "Reordered", "adding items is no new order");
+    }
+
+    [Fact]
     public async Task Rebase_ShowsALostReorder_AsAFixedConflict_ThatDoesNotBlockFinishing()
     {
         var id = await this.CreateAsync(patches: [Add("/Locations", "a", "BUILDING"), Set("/Locations/a/Name", "A"), Add("/Locations", "b", "BUILDING"), Set("/Locations/b/Name", "B")]);

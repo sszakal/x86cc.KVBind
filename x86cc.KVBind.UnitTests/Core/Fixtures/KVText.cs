@@ -15,13 +15,14 @@ internal static class KVText
     public static SnapshotText Of(KVDictionary data) =>
         Lines(data.OrderBy(entry => entry.Key, StringComparer.Ordinal).Select(entry => $"{entry.Key}: {Value(entry.Value)}"));
 
-    // Added (+), removed (-) and updated (~) paths, with the values where the change carries them.
+    // Added (+), removed (-), updated (~) and reordered (↕) paths, with the values where the change carries them.
     public static SnapshotText Of(IEnumerable<KVChangeDelta> changes) =>
         Lines(changes.OrderBy(change => change.Path, StringComparer.Ordinal).Select(change => change.ChangeType switch
         {
             KVChangeDeltaType.Added => $"+ {change.Path}{Values(change)}",
             KVChangeDeltaType.Removed => $"- {change.Path}{Values(change)}",
             KVChangeDeltaType.Updated => $"~ {change.Path}{Values(change)}",
+            KVChangeDeltaType.Reordered => $"↕ {change.Path}",
             _ => $"? {change.Path}{Values(change)}",
         }));
 

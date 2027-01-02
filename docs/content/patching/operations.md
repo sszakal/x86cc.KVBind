@@ -89,7 +89,7 @@ var pending = agreement.GetAllChanges().Changes;
 
 ### Change types
 
-`KVChangeDelta.ChangeType` is `Added`, `Updated` or `Removed`. What each operation reports in its patch's change set:
+`KVChangeDelta.ChangeType` is `Added`, `Updated`, `Removed` or, in `GetAllChanges()` only, `Reordered`. What each operation reports in its patch's change set:
 
 | Operation | Reported as |
 | --- | --- |
@@ -102,10 +102,10 @@ var pending = agreement.GetAllChanges().Changes;
 | `DISCARD` | the path, as the change that reverting it makes (a discarded removal reports `Added`) |
 | Writes by change reactions | as their own field changes |
 
-`GetAllChanges()` compares the draft with its snapshot instead, so it reports net results: an added item as one `Added` entry, edits inside committed items as field-level `Updated` entries, and nothing for a change that was reverted. `OldValue` and `NewValue` are only filled in a patch's change set.
+`GetAllChanges()` compares the draft with its snapshot instead, so it reports net results: an added item as one `Added` entry, edits inside committed items as field-level `Updated` entries, one `Reordered` entry for a collection whose items are in another order (adding or removing an item is no new order of the others), and nothing for a change that was reverted. `OldValue` and `NewValue` are only filled in a patch's change set.
 
 ```text
 Patch(MOVE /Lines/c 0)   →  Updated Lines/c
 Patch(RESET /Lines/a)    →  Updated Lines/a
-GetAllChanges()          →  Updated Lines/a/Amount, Added Lines/c, Removed Title
+GetAllChanges()          →  Reordered Lines, Updated Lines/a/Amount, Added Lines/d, Removed Title
 ```

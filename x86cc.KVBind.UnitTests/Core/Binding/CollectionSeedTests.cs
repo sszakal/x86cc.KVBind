@@ -205,6 +205,7 @@ public class CollectionSeedTests : KVModelTestBase
 
         var changes = root.GetAllChanges().Changes;
         InlineSnapshot.Validate(KVText.Of(changes), """
+            ↕ Animals
             ~ Animals/Lizard/Legs
             - Animals/Lizard/Name
             """);

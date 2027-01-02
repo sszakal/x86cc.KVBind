@@ -205,8 +205,8 @@ public abstract class KVRootNode : KVNode
         if (overlay.Snapshot.LastCommitId is null) return true;
         if (!overlay.HasChanges) return false;
 
-        // GetAllChanges does not list a detach or a new order of a collection's items.
-        return overlay.IsDetachPending || this.GetAllChanges().Changes.Count > 0 || overlay.HasReorderedItems();
+        // GetAllChanges does not list a detach.
+        return overlay.IsDetachPending || this.GetAllChanges().Changes.Count > 0;
     }
 
     /// <summary>Validates the draft and returns its changes as a commit, to apply to the snapshot and save.</summary>

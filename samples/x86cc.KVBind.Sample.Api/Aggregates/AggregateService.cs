@@ -612,6 +612,12 @@ public sealed class AggregateService(IDocumentSession session, RequestTimings ti
                 continue;
             }
 
+            if (change.ChangeType == KVChangeDeltaType.Reordered)
+            {
+                rows.Add(ReorderedRow(schema, change.Path, ItemIds(overlay.Snapshot, change.Path), ItemIds(overlay, change.Path)));
+                continue;
+            }
+
             // Built on the first structural change only: sorted keys turn "what is under this path" into a
             // binary search instead of a scan of every key per change.
             snapshotKeys ??= new KeyIndex(overlay.Snapshot.Data.Keys);
@@ -655,7 +661,12 @@ public sealed class AggregateService(IDocumentSession session, RequestTimings ti
         {
             if (path.EndsWith("/$items", StringComparison.Ordinal) || path == "$items")
             {
-                continue; // item order is structure, shown through the items themselves
+                // Items that were added or removed have rows of their own; here only a new order of the others counts.
+                var collection = path[..^"$items".Length].TrimEnd('/');
+                var (old, now) = (ItemIds(beforeSnapshot, collection), value.Value as string[] ?? []);
+                if (!old.Intersect(now, StringComparer.Ordinal).SequenceEqual(now.Intersect(old, StringComparer.Ordinal), StringComparer.Ordinal))
+                    rows.Add(ReorderedRow(schema, collection, old, now));
+                continue;
             }
 
             if (value == KVValue.Replaced)
@@ -683,6 +694,15 @@ public sealed class AggregateService(IDocumentSession session, RequestTimings ti
 
         return MergeByPath(rows);
     }
+
+    private static AggregateChangeRow ReorderedRow(ModelSchema schema, string collection, string[] before, string[] after) =>
+        new(schema.ToDisplayPath(collection), nameof(KVChangeDeltaType.Reordered), before, after);
+
+    private static string[] ItemIds(KVSnapshot? snapshot, string collection) =>
+        snapshot is not null && snapshot.TryGet(collection + "/$items", out var value) && value?.Value is string[] ids ? ids : [];
+
+    private static string[] ItemIds(KVOverlay overlay, string collection) =>
+        overlay.TryGet(collection + "/$items", out var value) && value?.Value is string[] ids ? ids : [];
 
     private static IReadOnlyList<AggregateChangeRow> MergeByPath(IEnumerable<AggregateChangeRow> rows) =>
         rows.GroupBy(row => row.Path, StringComparer.Ordinal)
