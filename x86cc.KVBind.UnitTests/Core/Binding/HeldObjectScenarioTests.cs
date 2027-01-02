@@ -131,7 +131,7 @@ public class HeldObjectScenarioTests
             ((GraphBox)x.Detail!).Things.Create("z").Text = $"parent {version}";
             if (this.random.Next(2) == 0) source.Items.Create<GraphB>("y").Count = version;
             this.parent = new KVSnapshot();
-            this.parent.Apply(source.CreateCommit(DateTimeOffset.UnixEpoch));
+            this.parent.Apply(source.CommitAnything(DateTimeOffset.UnixEpoch));
             this.parentText = KVText.Of(this.parent.Data).ToString();
             this.parentShown = this.InheritedPart(GraphView.Shown(source));
         }
@@ -143,7 +143,7 @@ public class HeldObjectScenarioTests
 
         private void Commit()
         {
-            this.snapshot.Apply(this.root.CreateCommit(DateTimeOffset.UnixEpoch));
+            this.snapshot.Apply(this.root.CommitAnything(DateTimeOffset.UnixEpoch));
             if (this.inheritedPaths.Length > 0 && this.random.Next(2) == 0) this.ChangeParent();
             this.Open();
             this.story.Add("commit, open again");
@@ -203,7 +203,7 @@ public class HeldObjectScenarioTests
             if (!GraphView.Shown(this.Bind(reopened)).SequenceEqual(shown)) return "the reopened draft shows something else";
 
             var target = this.snapshot.Clone();
-            target.Apply(this.root.CreateCommit(DateTimeOffset.UnixEpoch));
+            target.Apply(this.root.CommitAnything(DateTimeOffset.UnixEpoch));
             var stored = target.Data.Where(entry => entry.Key[0] != '$' && entry.Value.Value is not null and not string[] { Length: 0 }).Select(entry => entry.Key).Order(StringComparer.Ordinal).ToList();
             var expected = shown.Keys.Where(path => !this.IsChild || !this.IsInherited(path)).ToList();
             return stored.SequenceEqual(expected, StringComparer.Ordinal)

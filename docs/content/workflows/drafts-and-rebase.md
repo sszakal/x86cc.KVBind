@@ -51,6 +51,13 @@ var commit = agreement.CreateCommit(DateTimeOffset.UtcNow);   // validates first
 snapshot.Apply(commit);
 ```
 
+`CreateCommit` throws `KVNothingToCommitException` when the draft changes nothing, because an empty commit would add a version without a change and make every other open draft stale. Ask `agreement.HasChangesToCommit()` first. It is also `false` when
+
+- a value was set back, or an item was added and removed again;
+- someone else committed the same changes, and a rebase has taken them in.
+
+The second is a normal outcome of a rebase: tell the user that there is nothing left to commit, and delete the draft. The first commit of an aggregate may be empty, and so may the commits of migrations.
+
 The commit carries `PreviousCommitId = overlay.BaseCommitId`. Before applying it, an application checks that the snapshot's `LastCommitId` still equals that base — if not, the draft is stale and needs a rebase (the sample API answers such a commit with `409 Conflict`). `snapshot.Apply(commit)` enforces the same rule and throws on a commit that does not continue the snapshot's chain.
 
 ## Rebasing

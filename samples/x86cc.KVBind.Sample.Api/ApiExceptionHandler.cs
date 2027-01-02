@@ -29,7 +29,7 @@ public sealed class ApiExceptionHandler : IExceptionHandler
         var status = exception switch
         {
             ConcurrencyException => StatusCodes.Status409Conflict,
-            ApiRequestException => StatusCodes.Status400BadRequest,
+            ApiRequestException or KVNothingToCommitException => StatusCodes.Status400BadRequest,
             BadHttpRequestException badRequest => badRequest.StatusCode,
             _ => (int?)null,
         };

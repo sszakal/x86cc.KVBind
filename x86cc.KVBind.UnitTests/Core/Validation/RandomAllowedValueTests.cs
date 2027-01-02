@@ -36,7 +36,7 @@ public class RandomAllowedValueTests
             if (random.Next(8) == 0)
             {
                 snapshot = DraftScenarios.Stored(root.Model.Overlay.Snapshot);
-                snapshot.Apply(DraftScenarios.Stored(root.CreateCommit(DateTimeOffset.UnixEpoch)));
+                snapshot.Apply(DraftScenarios.Stored(root.CommitAnything(DateTimeOffset.UnixEpoch)));
                 root = Open(KVOverlay.Create(snapshot, "ann"));
             }
 
@@ -98,7 +98,7 @@ public class RandomAllowedValueTests
     {
         var root = Open(KVOverlay.Create(from.Clone(), "bob"));
         for (; edits > 0; edits--) Edit(root, random, []);
-        commit = DraftScenarios.Stored(root.CreateCommit(DateTimeOffset.UnixEpoch));
+        commit = DraftScenarios.Stored(root.CommitAnything(DateTimeOffset.UnixEpoch));
         var snapshot = from.Clone();
         snapshot.Apply(commit);
         return snapshot;

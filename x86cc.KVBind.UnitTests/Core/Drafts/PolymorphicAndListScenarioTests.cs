@@ -36,7 +36,7 @@ public class PolymorphicAndListScenarioTests
 
         ShouldHoldOnlyFieldsOfItsType(result, $"seed {seed}");
         var after = draft.Snapshot.Clone();
-        after.Apply(Open(draft).CreateCommit(DateTimeOffset.UtcNow));
+        after.Apply(Open(draft).CommitAnything(DateTimeOffset.UtcNow));
         DraftScenarios.ShouldShow(DraftScenarios.View(after), result, $"seed {seed}: the commit holds what the draft showed");
     }
 
@@ -88,7 +88,7 @@ public class PolymorphicAndListScenarioTests
     private static (KVSnapshot Snapshot, KVCommit Commit) Commit(ScenarioShop root, KVSnapshot onto, Random random, int edits)
     {
         for (; edits > 0; edits--) Edit(root, random);
-        var commit = DraftScenarios.Stored(root.CreateCommit(DateTimeOffset.UtcNow));
+        var commit = DraftScenarios.Stored(root.CommitAnything(DateTimeOffset.UtcNow));
         var snapshot = onto.Clone();
         snapshot.Apply(commit);
         return (snapshot, commit);

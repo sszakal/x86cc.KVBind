@@ -13,6 +13,8 @@ internal static class KVItemList
     /// <summary>Where the list is stored that an item, by its path, would be in.</summary>
     public static string PathFor(string itemPath) => KVPath.Combine(KVPath.ParentPath(itemPath), Key);
 
+    public static bool IsListPath(string path) => path.EndsWith("/" + Key, StringComparison.Ordinal);
+
     /// <summary>
     /// The ids in the order they are stored, the first occurrence of each. The order is part of the value: a merge
     /// builds lists from these, so a set here would make the order of a collection depend on hashing.

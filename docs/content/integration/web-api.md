@@ -79,6 +79,7 @@ return Results.Ok(new
 | Patch operation rejected | `400 Bad Request` with the message |
 | Commit of a draft whose base is not the latest commit | `409 Conflict` — the client should [rebase](/workflows/drafts-and-rebase) |
 | Concurrent write lost (optimistic concurrency) | `409 Conflict` |
+| `CreateCommit` throws `KVNothingToCommitException` | `400 Bad Request`; the draft can be deleted |
 | `CreateCommit` throws `KVChangeSetValidationException` | `422 Unprocessable Entity` with `exception.Errors` |
 
 ## Describing the model to clients

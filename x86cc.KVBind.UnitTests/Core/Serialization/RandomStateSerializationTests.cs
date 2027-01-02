@@ -127,7 +127,7 @@ public class RandomStateSerializationTests
 
         public string Commit(int user)
         {
-            var commit = DraftScenarios.Stored(this.Bound(user).CreateCommit(DateTimeOffset.UnixEpoch));
+            var commit = DraftScenarios.Stored(this.Bound(user).CommitAnything(DateTimeOffset.UnixEpoch));
             if (storage == Storage.Parts) this.Head.Apply(commit);
             else if (this.committed.Apply(commit) is { } replaced) this.bases[replaced.LastCommitId!.Value] = DraftScenarios.Stored(replaced);
             this.history.Add(commit);

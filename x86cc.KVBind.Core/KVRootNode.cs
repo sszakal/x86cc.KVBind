@@ -194,8 +194,28 @@ public abstract class KVRootNode : KVNode
         return this.RecordRecompute([KVPath.Normalize(path)]);
     }
 
+    /// <summary>
+    /// Whether a commit of this draft would change anything. False for an untouched draft, and for one whose changes came
+    /// to nothing: values set back, an item added and removed again, or edits someone else has committed in the meantime
+    /// and a rebase has taken in. Such a draft can be dropped. The first commit of an aggregate always counts as a change.
+    /// </summary>
+    public bool HasChangesToCommit()
+    {
+        var overlay = this.Model.Overlay;
+        if (overlay.Snapshot.LastCommitId is null) return true;
+        if (!overlay.HasChanges) return false;
+
+        // GetAllChanges does not list a detach or a new order of a collection's items.
+        return overlay.IsDetachPending || this.GetAllChanges().Changes.Count > 0 || overlay.HasReorderedItems();
+    }
+
+    /// <summary>Validates the draft and returns its changes as a commit, to apply to the snapshot and save.</summary>
+    /// <exception cref="KVNothingToCommitException">The draft changes nothing (<see cref="HasChangesToCommit"/>).</exception>
+    /// <exception cref="KVChangeSetValidationException">The draft is not valid.</exception>
     public KVCommit CreateCommit(DateTimeOffset timestamp)
     {
+        if (!this.HasChangesToCommit()) throw new KVNothingToCommitException();
+
         var validation = this.Validate();
         if (validation.Errors.Count > 0)
         {

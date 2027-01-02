@@ -1,5 +1,6 @@
 using System.Text.Json;
 using AwesomeAssertions;
+using x86cc.KVBind.Core;
 using x86cc.KVBind.Core.Model;
 
 namespace x86cc.KVBind.UnitTests.Core;
@@ -41,6 +42,30 @@ internal static class DraftScenarios
                 .Distinct(StringComparer.Ordinal);
             ((string[])value.Value!).Should().OnlyHaveUniqueItems().And.BeEquivalentTo(held, "{0} lists what it holds: {1}", path, because);
         }
+    }
+
+    // Commits a draft also when it changes nothing, which an application cannot, and checks that KVBind tells the two
+    // apart: a draft has something to commit exactly when it shows something else than the last commit.
+    public static KVCommit CommitAnything(this KVRootNode root, DateTimeOffset timestamp)
+    {
+        var overlay = root.Model.Overlay;
+        if (overlay.Snapshot.LastCommitId is null) return root.CreateCommit(timestamp);
+
+        var (shown, committed) = (WithoutEmptyLists(View(overlay)), WithoutEmptyLists(View(overlay.Snapshot)));
+        if (root.HasChangesToCommit())
+        {
+            var differs = shown.Count != committed.Count || shown.Any(pair => !committed.TryGetValue(pair.Key, out var value) || !value.Equals(pair.Value));
+            differs.Should().BeTrue("there is something to commit: {0}", RebaseScenarios.Describe(overlay.Changes));
+            return root.CreateCommit(timestamp);
+        }
+
+        ShouldShow(shown, committed, "there is nothing to commit");
+        return overlay.ToCommit(timestamp);
+
+        // A collection without items has an empty list once an item was in it, and none before.
+        static Dictionary<string, KVValue> WithoutEmptyLists(Dictionary<string, KVValue> view) =>
+            view.Where(pair => pair.Value.Value is not string[] { Length: 0 } || !pair.Key.EndsWith("$items", StringComparison.Ordinal))
+                .ToDictionary(StringComparer.Ordinal);
     }
 
     public static T Stored<T>(T value) => JsonSerializer.Deserialize<T>(JsonSerializer.Serialize(value))!;

@@ -140,7 +140,7 @@ public static class AggregateEndpoints
                     };
                 }))
             .WithName($"Commit{namePrefix}Draft")
-            .WithSummary("Commits the draft: 409 when it is stale (rebase first), 422 with the errors when it is invalid.");
+            .WithSummary("Commits the draft: 400 when it changes nothing, 409 when it is stale (rebase first), 422 with the errors when it is invalid.");
 
         group.MapPost("/{id:guid}/drafts/{draftId:guid}/rebase", (HttpContext context, Guid id, Guid draftId, AggregateService service, CancellationToken cancellationToken) =>
                 WithModelAsync(context, modelName, async model => OkOrNotFound(await service.BeginRebaseAsync(model, id, draftId, cancellationToken))))

@@ -171,7 +171,7 @@ public class RandomInheritanceTests
             }
 
             var (own, shared) = (Own(root), Shared(root));
-            var commit = DraftScenarios.Stored(root.CreateCommit(DateTimeOffset.UnixEpoch));
+            var commit = DraftScenarios.Stored(root.CommitAnything(DateTimeOffset.UnixEpoch));
             this.child.Apply(commit);
             this.history.Add(commit);
             this.drafts[user] = draft = KVOverlay.Create(this.child.Clone(), "user" + user);

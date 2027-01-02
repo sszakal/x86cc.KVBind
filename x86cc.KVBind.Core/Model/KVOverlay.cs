@@ -64,6 +64,9 @@ public sealed class KVOverlay
 
     public bool HasChanges => this.Changes.Count > 0;
 
+    // A detach is a change even when the parent had no values to copy.
+    internal bool IsDetachPending => !this.IsMarkedChild && this.Snapshot.TryGet(ChildMarkKey, out _);
+
     internal bool HasInheritance => this.inheritance is not null;
 
     internal KVSnapshot? InheritedSource => this.inheritance?.Source;
@@ -238,6 +241,20 @@ public sealed class KVOverlay
             InitialMigration = this.Snapshot.InitialMigration,
             Changes = new KVDictionary(this.Changes)
         };
+    }
+
+    // Whether a collection lists its items in another way than the snapshot; told from the order alone when the draft
+    // adds and removes none.
+    internal bool HasReorderedItems()
+    {
+        foreach (var (path, value) in this.Changes)
+        {
+            if (!KVItemList.IsListPath(path)) continue;
+            this.Snapshot.TryGet(path, out var committed);
+            if (!KVItemList.AreSame(KVItemList.Read(value), KVItemList.Read(committed))) return true;
+        }
+
+        return false;
     }
 
     internal void MarkAsChild() => this.Set(ChildMarkKey, KVValue.FromObject(true));

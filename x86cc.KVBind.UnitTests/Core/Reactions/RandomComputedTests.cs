@@ -48,7 +48,7 @@ public class RandomComputedTests
                 ShouldAddUp(bill, $"seed {seed}, step {step}: rebase over {missing.Count} commits ({entries}) of a draft with {mine}");
             }
 
-            var commit = DraftScenarios.Stored(bill.CreateCommit(DateTimeOffset.UnixEpoch));
+            var commit = DraftScenarios.Stored(bill.CommitAnything(DateTimeOffset.UnixEpoch));
             head.Apply(commit);
             history.Add(commit);
             drafts[user] = null;

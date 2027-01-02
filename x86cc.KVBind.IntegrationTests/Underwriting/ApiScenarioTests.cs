@@ -2,6 +2,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using AwesomeAssertions;
 using JasperFx;
+using x86cc.KVBind.Core;
 using x86cc.KVBind.IntegrationTests.Fixtures;
 using x86cc.KVBind.Sample.Api.Aggregates;
 using x86cc.KVBind.Sample.Api.Persistence;
@@ -117,6 +118,25 @@ public sealed class ApiScenarioTests(SampleApiFixture fixture)
     }
 
     // ── 1l: drafts, rebase and concurrency ───────────────────────────────────────
+
+    [Fact]
+    public async Task ADraftWithoutChangesOfItsOwn_CannotBeCommitted_AlsoWhenTheRebaseLeftNothing()
+    {
+        var id = await this.CreateAsync();
+        var alice = await this.OpenAsync(id, "alice");
+        var bob = await this.OpenAsync(id, "bob");
+        await FluentActions.Awaiting(() => this.CommitAsync(id, bob, "bob")).Should().ThrowAsync<KVNothingToCommitException>();
+
+        await this.PatchAsync(id, alice, Set("/Basics/ApplicantName", "Acme"));
+        await this.PatchAsync(id, bob, Set("/Basics/ApplicantName", "Acme"));
+        await this.CommitAsync(id, alice, "alice");
+        await fixture.Service().BeginRebaseAsync(this.Underwriting, id, bob, default);
+        await fixture.Service().FinishRebaseAsync(this.Underwriting, id, bob, default);
+
+        await FluentActions.Awaiting(() => this.CommitAsync(id, bob, "bob")).Should().ThrowAsync<KVNothingToCommitException>();
+        (await fixture.Service().GetDraftAsync(this.Underwriting, id, bob, default))!.Changes.Should().BeEmpty();
+        (await fixture.Service().ListChangeSetsAsync(this.Underwriting, id, 0, 100, default)).Items.Should().HaveCount(2, "created, and Alice's");
+    }
 
     [Fact]
     public async Task StaleDraft_CannotCommit_UntilRebased_AndNonConflictingChangesMerge()

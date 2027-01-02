@@ -470,7 +470,7 @@ public class InheritanceTests
 
             overlay.Changes.Keys.Should().NotContain(path => IsInheritedPath(path));
             child.GetAllChanges().Changes.Should().NotContain(change => IsInheritedPath(change.Path));
-            snapshot.Apply(child.CreateCommit(DateTimeOffset.UtcNow));
+            snapshot.Apply(child.CommitAnything(DateTimeOffset.UtcNow));
             snapshot.Data.Keys.Should().NotContain(path => IsInheritedPath(path));
             parent.Data["Header/Region"] = $"Region {step}";
             KVRootNode.Create<Contract>(KVOverlay.Create(snapshot, "child"), definition, parent).Header.Region.Should().Be($"Region {step}");

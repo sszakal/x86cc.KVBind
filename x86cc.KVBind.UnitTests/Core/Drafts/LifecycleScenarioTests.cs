@@ -59,7 +59,7 @@ public class LifecycleScenarioTests
             }
 
             var shown = DraftScenarios.View(draft);
-            var commit = DraftScenarios.Stored(KVRootNode.Create<ChangedRoot>(draft, ChangedPathsTests.Definition).CreateCommit(DateTimeOffset.UtcNow));
+            var commit = DraftScenarios.Stored(KVRootNode.Create<ChangedRoot>(draft, ChangedPathsTests.Definition).CommitAnything(DateTimeOffset.UtcNow));
             head.Apply(commit);
             history.Add(commit);
             drafts[user] = null;
