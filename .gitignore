@@ -65,3 +65,6 @@ nunit-*.xml
 
 #Benchmarks
 BenchmarkDotNet.Artifacts/
+
+# Serena (local tool settings and cache)
+.serena/
